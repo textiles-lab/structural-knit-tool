@@ -1,0 +1,36 @@
+{
+  "solver": {
+    "cg_damping": 0.02,
+    "cg_tolerance": 0.01,
+    "cg_max_iterations": 10,
+    "max_node_step": 0.5,
+    "line_search_steps": 6,
+    "fallback_step_fraction": 0.1,
+    "relaxation_threshold": 0.01,
+    "absolute_force_residual_threshold": 0.001,
+    "relative_force_residual_threshold": 0.001,
+    "relaxation_consecutive_steps": 1,
+    "max_relaxation_steps": 2000
+  },
+  "physics": {
+    "k_spring": 1.0,
+    "k_stretch": 1.0,
+    "k_bend": 0.75,
+    "knit_bend_h": 0.5,
+    "knit_bend_stiff": 1.0,
+    "interlock_bend_stiff": 2.0
+  },
+  "simulation": {
+    "steps_per_frame": 1,
+    "frame_interval_ms": 50,
+    "warm_up": true
+  },
+  "interaction": {
+    "nudge_radius": 5.0,
+    "nudge_amount": 1.0,
+    "drag_patch_cells": 2,
+    "drag_strength": 1.0,
+    "drag_response_steps": 4,
+    "camera_rotate_sensitivity": 0.35
+  }
+}
