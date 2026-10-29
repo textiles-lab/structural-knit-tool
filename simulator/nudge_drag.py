@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import jit
 
-from .optimize import step_with_free_node_mask_and_delta
+from .optimize import step_with_free_node_mask
 
 
 @jit
@@ -18,9 +18,9 @@ def apply_nudge_force(current_nodes, picked_point, direction, radius, amount):
 def apply_dirichlet_constraints(current_nodes, node_indices, target_positions):
     return current_nodes.at[node_indices].set(target_positions)
 
-
+# We need a special stepping function to account for extra forces + dichirilet condition.
 @jit
-def step_with_dirichlet_and_delta(
+def step_with_dirichlet(
     current_nodes,
     rest_nodes,
     physics,
@@ -32,17 +32,14 @@ def step_with_dirichlet_and_delta(
         current_nodes, node_indices, target_positions)
     free_node_mask = jnp.ones((current_nodes.shape[0],), dtype=bool)
     free_node_mask = free_node_mask.at[node_indices].set(False)[:, None]
-    next_nodes, step_delta = step_with_free_node_mask_and_delta(
+    next_nodes = step_with_free_node_mask(
         constrained_nodes,
         rest_nodes,
         physics,
         k_values,
         free_node_mask,
     )
-    return (
-        apply_dirichlet_constraints(next_nodes, node_indices, target_positions),
-        step_delta,
-    )
+    return apply_dirichlet_constraints(next_nodes, node_indices, target_positions)
 
 
 def select_quad_patch_nodes(

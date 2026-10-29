@@ -1,18 +1,16 @@
-"""
-The simulator has a grid of stitch cells, and each interior cell can be viewed
-through a 5-stitch cross:
+# The simulator has a grid of stitch cells, and each interior cell can be viewed
+# through a 5-stitch cross:
+#
+#             top
+#             |
+#    left - center - right
+#             |
+#           bottom
 
-            top
-             |
-    left - center - right
-             |
-           bottom
-
-The data in ``neighborhoods.json`` gives measured full-width/full-height rest
-lengths for a local kernel. This simulator approximates those kernel springs
-with C-centered centroid rest lengths, so each horizontal target is
-``width / 2`` and each vertical target is ``height / 2``.
-"""
+# The data in `neighborhoods.json`` gives measured full-width/full-height rest
+#lengths for a local kernel. This simulator approximates those kernel springs
+# w ith C-centered centroid rest lengths, so each horizontal target is
+#`width / 2` and each vertical target is ``height / 2``.
 
 import json
 from functools import lru_cache

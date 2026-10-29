@@ -117,16 +117,20 @@ class Visualizer:
             show=False, menu_bar=False, toolbar=False, auto_update=False,
             title="Structural Knit Simulator",
         )
-        self.plotter.set_background("white")
-        self.plotter.add_mesh(self.mesh, scalars="Colors", rgb=True,
-                              show_edges=False, show_scalar_bar=False)
-        self.plotter.view_isometric()
-        self._setup_toolbar()
-        self._setup_input()
-        self.timer = QtCore.QTimer(self.plotter.app_window)
-        self.timer.setInterval(simulation.config["simulation"]["frame_interval_ms"])
-        self.timer.timeout.connect(self.update)
-        self.plotter.app_window.signal_close.connect(self.close)
+        try:
+            self.plotter.set_background("white")
+            self.plotter.add_mesh(self.mesh, scalars="Colors", rgb=True,
+                                  show_edges=False, show_scalar_bar=False)
+            self.plotter.view_isometric()
+            self._setup_toolbar()
+            self._setup_input()
+            self.timer = QtCore.QTimer(self.plotter.app_window)
+            self.timer.setInterval(simulation.config["simulation"]["frame_interval_ms"])
+            self.timer.timeout.connect(self.update)
+            self.plotter.app_window.signal_close.connect(self.close)
+        except Exception:
+            self.plotter.close()
+            raise
 
     def _setup_toolbar(self):
         self.toolbar = self.plotter.app_window.addToolBar("Simulation")

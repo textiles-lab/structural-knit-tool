@@ -11,14 +11,12 @@ from .mesh.builder import build_mesh
 from .nudge_drag import (
     apply_dirichlet_constraints,
     apply_nudge_force,
-    step_with_dirichlet_and_delta,
+    step_with_dirichlet,
 )
 from .optimize import (
     SolverSettings,
     apply_solver_settings,
     step,
-    step_with_delta,
-    step_with_delta_and_line_search_info,
 )
 from .relaxation import (
     QuasiStaticRelaxationCriterion,
@@ -289,57 +287,47 @@ class FEMSimulation:
         if signature in _WARMED_UP_SOLVER_SIGNATURES:
             return False
 
-        step_with_delta(
+        step(
             self.current_nodes,
             self.rest_nodes,
             self.physics,
             self.k_values,
-        )[0].block_until_ready()
-        step_with_delta_and_line_search_info(
-            self.current_nodes,
-            self.rest_nodes,
-            self.physics,
-            self.k_values,
-        )[0].block_until_ready()
-        step_with_dirichlet_and_delta(
+        ).block_until_ready()
+        step_with_dirichlet(
             self.current_nodes,
             self.rest_nodes,
             self.physics,
             self.k_values,
             jnp.array([0], dtype=jnp.int32),
             self.current_nodes[jnp.array([0], dtype=jnp.int32)],
-        )[0].block_until_ready()
+        ).block_until_ready()
         _WARMED_UP_SOLVER_SIGNATURES.add(signature)
         return True
 
     def step_frame(self):
         if self.is_relaxed:
-            return 0.0
+            return
 
-        return self.step_solver_steps(self.steps_per_frame)
+        self.step_solver_steps(self.steps_per_frame)
 
     def step_solver_steps(self, count):
-        solver_delta = 0.0
         for _ in range(max(int(count), 0)):
-            step_delta = self.step_solver_once()
-            solver_delta = max(solver_delta, step_delta)
+            self.step_solver_once()
 
             if self.is_relaxed:
                 break
 
-        return solver_delta
-
     def step_solver_once(self):
         self._ensure_initial_force_residual()
         if self.drag_constraint_indices is None:
-            next_nodes, step_delta = step_with_delta(
+            next_nodes = step(
                 self.current_nodes,
                 self.rest_nodes,
                 self.physics,
                 self.k_values,
             )
         else:
-            next_nodes, step_delta = step_with_dirichlet_and_delta(
+            next_nodes = step_with_dirichlet(
                 self.current_nodes,
                 self.rest_nodes,
                 self.physics,
@@ -349,9 +337,7 @@ class FEMSimulation:
             )
 
         self.current_nodes = next_nodes
-        step_delta = float(step_delta)
         self._update_relaxation_state()
-        return step_delta
 
     def relax_to_convergence(self, max_steps=None):
         """Run the solver until the fabric is relaxed or max_steps is reached."""

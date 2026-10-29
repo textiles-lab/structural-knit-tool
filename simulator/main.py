@@ -1,6 +1,5 @@
 import argparse
 
-
 # Support launching inside this folder with `python -m main` or `python main.py`.
 if not __package__:
     import sys
@@ -8,7 +7,6 @@ if not __package__:
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "simulator"
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -22,7 +20,6 @@ def main(argv=None):
     from .visualizer import run
 
     return run(args.input, args.shape, args.pattern, args.config)
-
 
 if __name__ == "__main__":
     main()

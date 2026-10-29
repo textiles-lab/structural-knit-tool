@@ -1,0 +1,9 @@
+numpy
+Pillow
+qtpy>=2
+PySide6
+jax
+jaxlib
+pyvista
+pyvistaqt
+vtk

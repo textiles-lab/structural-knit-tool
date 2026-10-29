@@ -41,13 +41,14 @@ def _masked_hessian_vector_product(curr_flat, v, dof_mask, rest_nodes, physics, 
 
 
 @jit
-def step_with_free_node_mask_and_line_search_info(
+def step_with_free_node_mask(
     current_nodes,
     rest_nodes,
     physics,
     k_values,
     free_node_mask,
 ):
+    #Advance free nodes using damped CG, backtracking, and the fallback step.
     curr_flat = current_nodes.flatten()
     dof_mask = jnp.broadcast_to(free_node_mask, current_nodes.shape).flatten()
     g, _ = get_physics_kernels(curr_flat, jnp.zeros_like(
@@ -91,75 +92,12 @@ def step_with_free_node_mask_and_line_search_info(
         scan_fn, (1.0, init_nodes, init_energy), jnp.arange(LINE_SEARCH_STEPS))
 
     fallback_used = final_val[2] > curr_energy
-    accepted_alpha = jnp.where(fallback_used, FALLBACK_STEP_FRACTION, final_val[0])
     next_nodes = jnp.where(
         fallback_used,
         current_nodes + FALLBACK_STEP_FRACTION * delta_x,
         final_val[1],
     )
-    return next_nodes, accepted_alpha, fallback_used
-
-
-@jit
-def step_with_free_node_mask(current_nodes, rest_nodes, physics, k_values, free_node_mask):
-    return step_with_free_node_mask_and_line_search_info(
-        current_nodes,
-        rest_nodes,
-        physics,
-        k_values,
-        free_node_mask,
-    )[0]
-
-
-@jit
-def _max_node_displacement(current_nodes, next_nodes):
-    node_delta = next_nodes - current_nodes
-    return jnp.max(jnp.sqrt(jnp.sum(node_delta * node_delta, axis=1)))
-
-
-@jit
-def step_with_free_node_mask_and_delta(
-    current_nodes,
-    rest_nodes,
-    physics,
-    k_values,
-    free_node_mask,
-):
-    next_nodes = step_with_free_node_mask(
-        current_nodes,
-        rest_nodes,
-        physics,
-        k_values,
-        free_node_mask,
-    )
-    return next_nodes, _max_node_displacement(current_nodes, next_nodes)
-
-
-@jit
-def step_with_free_node_mask_delta_and_line_search_info(
-    current_nodes,
-    rest_nodes,
-    physics,
-    k_values,
-    free_node_mask,
-):
-    next_nodes, line_search_alpha, fallback_used = (
-        step_with_free_node_mask_and_line_search_info(
-            current_nodes,
-            rest_nodes,
-            physics,
-            k_values,
-            free_node_mask,
-        )
-    )
-    line_search_backtracked = line_search_alpha < (1.0 - 1e-12)
-    return (
-        next_nodes,
-        _max_node_displacement(current_nodes, next_nodes),
-        line_search_alpha,
-        line_search_backtracked,
-        fallback_used,
-    )
+    return next_nodes
 
 
 # TODO: Add something better than CG to solve?
@@ -168,35 +106,6 @@ def step(current_nodes, rest_nodes, physics, k_values):
     # For interaction purposes, we have a mask describing no-touch nodes.
     free_node_mask = jnp.ones((current_nodes.shape[0], 1), dtype=bool)
     return step_with_free_node_mask(
-        current_nodes,
-        rest_nodes,
-        physics,
-        k_values,
-        free_node_mask,
-    )
-
-
-@jit
-def step_with_delta(current_nodes, rest_nodes, physics, k_values):
-    free_node_mask = jnp.ones((current_nodes.shape[0], 1), dtype=bool)
-    return step_with_free_node_mask_and_delta(
-        current_nodes,
-        rest_nodes,
-        physics,
-        k_values,
-        free_node_mask,
-    )
-
-
-@jit
-def step_with_delta_and_line_search_info(
-    current_nodes,
-    rest_nodes,
-    physics,
-    k_values,
-):
-    free_node_mask = jnp.ones((current_nodes.shape[0], 1), dtype=bool)
-    return step_with_free_node_mask_delta_and_line_search_info(
         current_nodes,
         rest_nodes,
         physics,
@@ -230,14 +139,8 @@ def apply_solver_settings(settings):
 
     for fn in (
         _masked_hessian_vector_product,
-        step_with_free_node_mask_and_line_search_info,
         step_with_free_node_mask,
-        _max_node_displacement,
-        step_with_free_node_mask_and_delta,
-        step_with_free_node_mask_delta_and_line_search_info,
         step,
-        step_with_delta,
-        step_with_delta_and_line_search_info,
     ):
         clear_cache = getattr(fn, "clear_cache", None)
         if clear_cache is not None:

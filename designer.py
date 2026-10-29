@@ -1,0 +1,33 @@
+# This launches design tool:
+import argparse
+import sys
+
+
+def grid_size(value):
+    value = int(value)
+    if not 1 <= value <= 1000:
+        raise argparse.ArgumentTypeError("grid dimensions must be between 1 and 1000")
+    return value
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pattern", help="Open a pattern PNG (overrides grid dimensions)")
+    parser.add_argument("--width", type=grid_size, default=50, help="Columns (default: 50)")
+    parser.add_argument("--height", type=grid_size, default=50, help="Rows (default: 50)")
+    args = parser.parse_args(argv)
+
+    from qtpy import QtWidgets
+    from designer import DesignerWindow
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
+    try:
+        window = DesignerWindow(args.width, args.height, args.pattern)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    window.show()
+    return app.exec_() if hasattr(app, "exec_") else app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
