@@ -1,9 +1,10 @@
+# UI home, this is where the buttons, and general non-drawing canvas elements live! 
 from pathlib import Path
 
 from qtpy import QtCore, QtWidgets, QtGui
 
 from .canvas import PatternCanvas
-from .pattern import STITCHES, open_pattern, save_knitout, save_pattern
+from .pattern import MAX_DIMENSION, STITCHES, open_pattern, save_knitout, save_pattern
 
 
 class DesignerWindow(QtWidgets.QMainWindow):
@@ -54,7 +55,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.width_spin = QtWidgets.QSpinBox()
         self.height_spin = QtWidgets.QSpinBox()
         for spin, value in ((self.width_spin, width), (self.height_spin, height)):
-            spin.setRange(1, 1000)
+            spin.setRange(1, MAX_DIMENSION)
             spin.setValue(value)
         dimensions.addRow("Columns", self.width_spin)
         dimensions.addRow("Rows", self.height_spin)
@@ -68,7 +69,10 @@ class DesignerWindow(QtWidgets.QMainWindow):
         controls.addSpacing(12)
         self.sim_button = self._button(controls, "Run Simulator", self.run_simulator)
         controls.addStretch()
-        hint = QtWidgets.QLabel("Left drag: draw\nWheel: zoom\nMiddle drag: pan\n\nResize preserves the top-left\nregion and crops excess cells.")
+        hint = QtWidgets.QLabel(
+            "Left drag: draw\nWheel: zoom\nMiddle drag: pan\n\n"
+            "Resize hides cells outside the\nnew size. Grow again to restore them."
+        )
         hint.setWordWrap(True)
         controls.addWidget(hint)
         panel.setFixedWidth(215)

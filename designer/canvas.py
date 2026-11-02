@@ -1,71 +1,28 @@
-# Design toool canvas logic
+# Design tool canvas logic and widget instatiation.
+# I.e. "cell-based drawing tool manager" built on Qt.
+# TODO: Consider using https://doc.qt.io/qt-6/qtcanvaspainter-index.html ?
+# TODO: Add line wiring logic here? 
+
 import math
 
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
-from .pattern import GRAYSCALE, validate_grid
+from .designer_state import DesignerStateTracker
+from .pattern import GRAYSCALE
 
 
 def event_position(event):
     return QtCore.QPointF(event.position() if hasattr(event, "position") else event.pos())
 
 
-def line_cells(start, end):
-    """Bresenham cells connecting two integer grid coordinates."""
-    x, y = start
-    x1, y1 = end
-    dx, dy = abs(x1 - x), -abs(y1 - y)
-    sx, sy = (1 if x < x1 else -1), (1 if y < y1 else -1)
-    error = dx + dy
-    while True:
-        yield x, y
-        if x == x1 and y == y1:
-            return
-        twice = 2 * error
-        if twice >= dy:
-            error += dy
-            x += sx
-        if twice <= dx:
-            error += dx
-            y += sy
-
-
-def clipped_cells(start, end, width, height):
-    """Clip a stroke before rasterizing so even far-away mouse positions are cheap."""
-    x, y = start
-    dx, dy = end[0] - x, end[1] - y
-    enter, leave = 0.0, 1.0
-    for direction, distance in (
-        (-dx, x + 0.5), (dx, width - 0.5 - x),
-        (-dy, y + 0.5), (dy, height - 0.5 - y),
-    ):
-        if direction == 0:
-            if distance < 0:
-                return
-        elif direction < 0:
-            enter = max(enter, distance / direction)
-        else:
-            leave = min(leave, distance / direction)
-        if enter > leave:
-            return
-
-    def cell_at_fraction(fraction):
-        return (
-            max(0, min(width - 1, math.floor(x + fraction * dx + 0.5))),
-            max(0, min(height - 1, math.floor(y + fraction * dy + 0.5))),
-        )
-
-    yield from line_cells(cell_at_fraction(enter), cell_at_fraction(leave))
-
-
 class PatternCanvas(QtWidgets.QWidget):
     pattern_changed = QtCore.Signal()
     grid_position_changed = QtCore.Signal(int, int)
 
-    def __init__(self, width=50, height=68, parent=None):
+    def __init__(self, width=50, height=50, parent=None):
         super().__init__(parent)
-        self.pixels = validate_grid(np.full((height, width), 1, dtype=np.uint8))
+        self.state = DesignerStateTracker(height=height, width=width)
         self.stitch = 0
         self.cell_size = 10.0
         self.origin = QtCore.QPointF()
@@ -80,13 +37,18 @@ class PatternCanvas(QtWidgets.QWidget):
         self.setCursor(QtCore.Qt.CrossCursor)
         self._refresh_image()
 
+    # Indexable properties: i.e. canvas.pixel; canvas.grid_width... 
+    @property
+    def pixels(self):
+        return self.state.active_pattern
+
     @property
     def grid_width(self):
-        return self.pixels.shape[1]
+        return self.state.width
 
     @property
     def grid_height(self):
-        return self.pixels.shape[0]
+        return self.state.height
 
     def _refresh_image(self):
         gray = np.ascontiguousarray(GRAYSCALE[self.pixels])
@@ -101,19 +63,18 @@ class PatternCanvas(QtWidgets.QWidget):
         self.pattern_changed.emit()
 
     def set_pattern(self, pixels):
-        self.pixels = validate_grid(pixels)
+        self.state.set_pattern(pixels)
         self._painting = False
         self._last_cell = None
         self.fit_canvas()
         self._changed()
 
     def resize_grid(self, width, height):
-        if not 1 <= width <= 1000 or not 1 <= height <= 1000:
-            raise ValueError("Grid dimensions must be between 1 and 1000.")
-        resized = np.full((height, width), 1, dtype=np.uint8)
-        rows, cols = min(height, self.grid_height), min(width, self.grid_width)
-        resized[:rows, :cols] = self.pixels[:rows, :cols]
-        self.set_pattern(resized)
+        self.state.resize(height=height, width=width)
+        self._painting = False
+        self._last_cell = None
+        self.fit_canvas()
+        self._changed()
 
     def fit_canvas(self):
         self._fit_view = True
@@ -162,13 +123,7 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def paint_to(self, position):
         cell = self.cell_at(position)
-        changed = False
-        for col, row in clipped_cells(
-            self._last_cell or cell, cell, self.grid_width, self.grid_height,
-        ):
-            if self.pixels[row, col] != self.stitch:
-                self.pixels[row, col] = self.stitch
-                changed = True
+        changed = self.state.paint_segment(self._last_cell or cell, cell, self.stitch)
         self._last_cell = cell
         if changed:
             self._changed()

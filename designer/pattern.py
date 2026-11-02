@@ -1,5 +1,3 @@
-"""The stitch grid and lossless pattern-image/knitout output."""
-
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +14,7 @@ MAX_DIMENSION = 1000
 def validate_grid(pixels):
     pixels = np.asarray(pixels)
     if pixels.ndim != 2 or not all(1 <= size <= MAX_DIMENSION for size in pixels.shape):
-        raise ValueError("Pattern must be a 2D grid with 1–1000 rows and columns.")
+        raise ValueError(f"Pattern must be a 2D grid with 1–{MAX_DIMENSION} rows and columns.")
     if not np.isin(pixels, (0, 1, 2)).all():
         raise ValueError("Stitch values must be 0 (Knit), 1 (Interlock), or 2 (Purl).")
     return pixels.astype(np.uint8, copy=True)

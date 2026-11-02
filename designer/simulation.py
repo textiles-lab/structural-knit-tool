@@ -1,5 +1,3 @@
-"""Construct isolated simulator snapshots without a second Qt event loop."""
-
 import json
 from pathlib import Path
 

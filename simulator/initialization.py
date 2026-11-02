@@ -14,7 +14,7 @@ class BendParameters:
     knit_bend_stiff: float
     interlock_bend_stiff: float
 
-
+# for non-destructive copying of the parameter:
 def copy_bend_parameters(bend_parameters=None):
     if bend_parameters is None:
         with open("data/config.json", encoding="utf-8") as file:
@@ -122,7 +122,7 @@ def initialize_physics_data(
     flat_centroid_lengths,
     bend_parameters=None,
 ):
-    """Convert mesh topology and stitch data into the fixed JAX physics payload."""
+    # Convert mesh topology and stitch data into the fixed JAX physics payload
     cross_kernels, kernel_rest_lengths, bend_targets = build_cross_kernel_data(
         pattern_grid,
         active_mask,

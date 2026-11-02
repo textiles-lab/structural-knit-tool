@@ -4,9 +4,11 @@ import sys
 
 
 def grid_size(value):
+    from designer.pattern import MAX_DIMENSION
+
     value = int(value)
-    if not 1 <= value <= 1000:
-        raise argparse.ArgumentTypeError("grid dimensions must be between 1 and 1000")
+    if not 1 <= value <= MAX_DIMENSION:
+        raise argparse.ArgumentTypeError(f"grid dimensions must be between 1 and {MAX_DIMENSION}")
     return value
 
 
