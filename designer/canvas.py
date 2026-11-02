@@ -20,10 +20,12 @@ class PatternCanvas(QtWidgets.QWidget):
     pattern_changed = QtCore.Signal()
     grid_position_changed = QtCore.Signal(int, int)
 
-    def __init__(self, width=50, height=50, parent=None):
+    def __init__(self, width=50, height=50, parent=None, *, stitch_ratio=1.0):
         super().__init__(parent)
+        stitch_ratio = self._validate_stitch_ratio(stitch_ratio)
         self.state = DesignerStateTracker(height=height, width=width)
         self.stitch = 0
+        self._stitch_ratio = stitch_ratio
         self.cell_size = 10.0
         self.origin = QtCore.QPointF()
         self._fit_view = True
@@ -49,6 +51,29 @@ class PatternCanvas(QtWidgets.QWidget):
     @property
     def grid_height(self):
         return self.state.height
+
+    @property
+    def stitch_ratio(self):
+        return self._stitch_ratio
+
+    @property
+    def cell_width(self):
+        return self.cell_size * self.stitch_ratio
+
+    @property
+    def cell_height(self):
+        return self.cell_size
+
+    @staticmethod
+    def _validate_stitch_ratio(value):
+        value = float(value)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("Stitch ratio must be a finite positive width/height ratio.")
+        return value
+
+    def set_stitch_ratio(self, value):
+        self._stitch_ratio = self._validate_stitch_ratio(value)
+        self.fit_canvas()
 
     def _refresh_image(self):
         gray = np.ascontiguousarray(GRAYSCALE[self.pixels])
@@ -80,18 +105,19 @@ class PatternCanvas(QtWidgets.QWidget):
         self._fit_view = True
         self.cell_size = min(
             128.0,
-            max(1, self.width() - 32) / self.grid_width,
+            max(1, self.width() - 32) / (self.grid_width * self.stitch_ratio),
             max(1, self.height() - 32) / self.grid_height,
         )
         self.origin = QtCore.QPointF(
-            (self.width() - self.grid_width * self.cell_size) / 2,
-            (self.height() - self.grid_height * self.cell_size) / 2,
+            (self.width() - self.grid_width * self.cell_width) / 2,
+            (self.height() - self.grid_height * self.cell_height) / 2,
         )
         self.update()
         self.update_mouse_position(self._mouse_position)
 
     def grid_position(self, position):
-        return (position - self.origin) / self.cell_size
+        offset = position - self.origin
+        return QtCore.QPointF(offset.x() / self.cell_width, offset.y() / self.cell_height)
 
     def cell_at(self, position):
         point = self.grid_position(position)
@@ -110,7 +136,9 @@ class PatternCanvas(QtWidgets.QWidget):
         anchor = self.grid_position(position)
         # Large imported grids can initially fit at less than one screen pixel/cell.
         self.cell_size = min(128.0, max(0.05, self.cell_size * factor))
-        self.origin = position - anchor * self.cell_size
+        self.origin = position - QtCore.QPointF(
+            anchor.x() * self.cell_width, anchor.y() * self.cell_height,
+        )
         self._fit_view = False
         self.update()
         self.update_mouse_position(self._mouse_position)
@@ -190,21 +218,21 @@ class PatternCanvas(QtWidgets.QWidget):
         painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, False)
         rect = QtCore.QRectF(
             self.origin.x(), self.origin.y(),
-            self.grid_width * self.cell_size, self.grid_height * self.cell_size,
+            self.grid_width * self.cell_width, self.grid_height * self.cell_height,
         )
         painter.drawImage(rect, self._image)
         painter.setPen(QtGui.QPen(QtGui.QColor("#6d747b"), 1))
         painter.drawRect(rect)
-        if self.cell_size >= 8:
+        if min(self.cell_width, self.cell_height) >= 8:
             painter.setPen(QtGui.QPen(QtGui.QColor(100, 110, 120, 90), 1))
             # Only draw grid lines that intersect the viewport.
-            left = max(0, math.ceil(-self.origin.x() / self.cell_size))
-            right = min(self.grid_width, math.floor((self.width() - self.origin.x()) / self.cell_size))
-            top = max(0, math.ceil(-self.origin.y() / self.cell_size))
-            bottom = min(self.grid_height, math.floor((self.height() - self.origin.y()) / self.cell_size))
+            left = max(0, math.ceil(-self.origin.x() / self.cell_width))
+            right = min(self.grid_width, math.floor((self.width() - self.origin.x()) / self.cell_width))
+            top = max(0, math.ceil(-self.origin.y() / self.cell_height))
+            bottom = min(self.grid_height, math.floor((self.height() - self.origin.y()) / self.cell_height))
             for col in range(left, right + 1):
-                x = self.origin.x() + col * self.cell_size
+                x = self.origin.x() + col * self.cell_width
                 painter.drawLine(QtCore.QPointF(x, rect.top()), QtCore.QPointF(x, rect.bottom()))
             for row in range(top, bottom + 1):
-                y = self.origin.y() + row * self.cell_size
+                y = self.origin.y() + row * self.cell_height
                 painter.drawLine(QtCore.QPointF(rect.left(), y), QtCore.QPointF(rect.right(), y))

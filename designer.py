@@ -17,6 +17,8 @@ def main(argv=None):
     parser.add_argument("--pattern", help="Open a pattern PNG (overrides grid dimensions)")
     parser.add_argument("--width", type=grid_size, default=50, help="Columns (default: 50)")
     parser.add_argument("--height", type=grid_size, default=50, help="Rows (default: 50)")
+    parser.add_argument("--stitch-ratio", type=float, default=1.0,
+                        help="Stitch width / height (default: 1.0)")
     args = parser.parse_args(argv)
 
     from qtpy import QtWidgets
@@ -24,7 +26,9 @@ def main(argv=None):
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
     try:
-        window = DesignerWindow(args.width, args.height, args.pattern)
+        window = DesignerWindow(
+            args.width, args.height, stitch_ratio=args.stitch_ratio, pattern_path=args.pattern,
+        )
     except (OSError, ValueError) as error:
         parser.error(str(error))
     window.show()

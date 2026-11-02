@@ -8,19 +8,44 @@ from .pattern import MAX_DIMENSION, STITCHES, open_pattern, save_knitout, save_p
 
 
 class DesignerWindow(QtWidgets.QMainWindow):
-    def __init__(self, width=50, height=50, pattern_path=None):
+    def __init__(self, width=50, height=50, stitch_ratio=1.0, pattern_path=None):
         super().__init__()
         self.setWindowTitle("Structural Knit Designer")
         self.resize(1000, 800)
         self.simulations = [] # Simulation instances
         self.pattern_path = None
-        self.canvas = PatternCanvas(width, height)
-
+        self.canvas = PatternCanvas(width, height, stitch_ratio=stitch_ratio)
+        
+        # Side panel
         panel = QtWidgets.QWidget()
         controls = QtWidgets.QVBoxLayout(panel)
         controls.setContentsMargins(12, 12, 12, 12)
-        controls.addWidget(QtWidgets.QLabel("Stitch"))
+        self._dimension_controls(controls, width, height)
+        self._stitch_color_buttons(controls)
+        self._action_buttons(controls)
+        controls.addStretch()
+        self._help_hint(controls)
+        panel.setFixedWidth(max(215, controls.minimumSize().width()))
+
+        central = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(panel)
+        layout.addWidget(self.canvas, 1)
+        self.setCentralWidget(central)
+        self._mouse_position_widget() # small textbox showing  mouse position
+        self.canvas.pattern_changed.connect(self.update_status) # reinstatiate canvas
+        if pattern_path:
+            self.load_pattern(pattern_path) # load default pattern
+        self.update_status()
+
+    # --- UI OBJECT INSTATIATION ---
+    def _stitch_color_buttons(self, controls):
+        controls.addWidget(QtWidgets.QLabel("Stitch Selection"))
         self.stitch_group = QtWidgets.QButtonGroup(self)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.setSpacing(6)
+        controls.addLayout(buttons)
 
         # Makes buttons for stitch selection
         for name, value, color in STITCHES:
@@ -30,7 +55,8 @@ class DesignerWindow(QtWidgets.QMainWindow):
             color_hover = QtGui.QColor(color)
             color_hover.setAlpha(250)
 
-            button = QtWidgets.QPushButton(name)
+            button = QtWidgets.QPushButton()
+            button.setToolTip(name)
             button.setCheckable(True)
             button.setChecked(value == self.canvas.stitch)
             button.setStyleSheet(
@@ -48,19 +74,34 @@ class DesignerWindow(QtWidgets.QMainWindow):
                     + color_hover.name(QtGui.QColor.NameFormat.HexArgb) + ';}'
             )
             self.stitch_group.addButton(button, value)
-            controls.addWidget(button)
+            buttons.addWidget(button, 1)
         self.stitch_group.idClicked.connect(self.select_stitch)
 
+    def _dimension_controls(self, controls, width, height):
         dimensions = QtWidgets.QFormLayout()
         self.width_spin = QtWidgets.QSpinBox()
         self.height_spin = QtWidgets.QSpinBox()
         for spin, value in ((self.width_spin, width), (self.height_spin, height)):
             spin.setRange(1, MAX_DIMENSION)
             spin.setValue(value)
-        dimensions.addRow("Columns", self.width_spin)
-        dimensions.addRow("Rows", self.height_spin)
+        dimensions.addRow("Width", self.width_spin)
+        dimensions.addRow("Height", self.height_spin)
+
+        self.stitch_ratio_spin = QtWidgets.QDoubleSpinBox()
+        self.stitch_ratio_spin.setDecimals(2)
+        self.stitch_ratio_spin.setRange(0.01, 3.0)
+        self.stitch_ratio_spin.setSingleStep(0.05)
+        self.stitch_ratio_spin.setValue(self.canvas.stitch_ratio)
+        self.stitch_ratio_spin.setAccessibleName("Stitch width / height ratio")
+        self.stitch_ratio_spin.setToolTip(
+            "Display width / height. 1.5 means 1.5 times as wide as tall. Changes apply immediately."
+        )
+        self.stitch_ratio_spin.valueChanged.connect(self.canvas.set_stitch_ratio)
+        dimensions.addRow("Stitch ratio", self.stitch_ratio_spin)
         controls.addLayout(dimensions)
         self._button(controls, "Resize", self.resize_pattern)
+
+    def _action_buttons(self, controls):
         controls.addSpacing(12)
         self._button(controls, "Fit Canvas", self.canvas.fit_canvas)
         self._button(controls, "Open PNG…", self.open_png)
@@ -68,32 +109,23 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self._button(controls, "Save Knitout…", self.export_knitout)
         controls.addSpacing(12)
         self.sim_button = self._button(controls, "Run Simulator", self.run_simulator)
-        controls.addStretch()
+
+    def _help_hint(self, controls):
         hint = QtWidgets.QLabel(
             "Left drag: draw\nWheel: zoom\nMiddle drag: pan\n\n"
-            "Resize hides cells outside the\nnew size. Grow again to restore them."
+            #"Resize hides cells outside the\nnew size. Grow again to restore them."
         )
         hint.setWordWrap(True)
         controls.addWidget(hint)
-        panel.setFixedWidth(215)
 
-        central = QtWidgets.QWidget()
-        layout = QtWidgets.QHBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(panel)
-        layout.addWidget(self.canvas, 1)
-        self.setCentralWidget(central)
-        self.mouse_position_box = QtWidgets.QLineEdit("Column: —    Row: —")
+    def _mouse_position_widget(self):
+        self.mouse_position_box = QtWidgets.QLineEdit("X: —    Y: —")
         self.mouse_position_box.setReadOnly(True)
         self.mouse_position_box.setFixedWidth(75)
         self.mouse_position_box.setAccessibleName("Mouse position in grid")
         self.mouse_position_box.setToolTip("Zero-based grid coordinates, measured from the top-left cell.")
         self.statusBar().addPermanentWidget(self.mouse_position_box)
         self.canvas.grid_position_changed.connect(self.update_mouse_position)
-        self.canvas.pattern_changed.connect(self.update_status)
-        if pattern_path:
-            self.load_pattern(pattern_path)
-        self.update_status()
 
     def _button(self, layout, label, callback):
         button = QtWidgets.QPushButton(label)
@@ -101,6 +133,8 @@ class DesignerWindow(QtWidgets.QMainWindow):
         layout.addWidget(button)
         return button
 
+
+    # --- INTERACTION FUNCTIONS ---
     def select_stitch(self, value):
         self.canvas.stitch = value
         self.update_status()
