@@ -12,6 +12,15 @@ from .designer_state import DesignerStateTracker
 from .pattern import GRAYSCALE
 
 
+TOOLS = [
+    ("Stitch", 0, "\U0001F58C"),
+    ("Line", 1, "\U0001FBB0" ),
+    # To be added:
+    #("Bucket", 2, "\U0001FAA3"),
+    # ("Selection", 3, "\U0001FBF0"),
+    # ("Guides", 4, "\U0001F4CF")
+]
+
 def event_position(event):
     return QtCore.QPointF(event.position() if hasattr(event, "position") else event.pos())
 
@@ -25,6 +34,7 @@ class PatternCanvas(QtWidgets.QWidget):
         stitch_ratio = self._validate_stitch_ratio(stitch_ratio)
         self.state = DesignerStateTracker(height=height, width=width)
         self.stitch = 0
+        self.selected_tool = TOOLS[0][1] # Default 'Stitch'
         self._stitch_ratio = stitch_ratio
         self.cell_size = 10.0
         self.origin = QtCore.QPointF()

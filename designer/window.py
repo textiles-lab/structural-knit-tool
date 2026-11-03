@@ -3,9 +3,8 @@ from pathlib import Path
 
 from qtpy import QtCore, QtWidgets, QtGui
 
-from .canvas import PatternCanvas
+from .canvas import PatternCanvas, TOOLS
 from .pattern import MAX_DIMENSION, STITCHES, open_pattern, save_knitout, save_pattern
-
 
 class DesignerWindow(QtWidgets.QMainWindow):
     def __init__(self, width=50, height=50, stitch_ratio=1.0, pattern_path=None):
@@ -15,12 +14,15 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.simulations = [] # Simulation instances
         self.pattern_path = None
         self.canvas = PatternCanvas(width, height, stitch_ratio=stitch_ratio)
+        self._file_menu()
+        self._simulation_action()
         
         # Side panel
         panel = QtWidgets.QWidget()
         controls = QtWidgets.QVBoxLayout(panel)
         controls.setContentsMargins(12, 12, 12, 12)
         self._dimension_controls(controls, width, height)
+        self._tool_selection(controls)
         self._stitch_color_buttons(controls)
         self._action_buttons(controls)
         controls.addStretch()
@@ -40,6 +42,43 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.update_status()
 
     # --- UI OBJECT INSTATIATION ---
+    def _file_menu(self):
+        menu_bar = self.menuBar()
+        menu_bar.setNativeMenuBar(False)
+        file_menu = menu_bar.addMenu("&File")
+        for label, callback, shortcut in (
+            ("Open PNG…", self.open_png, QtGui.QKeySequence.StandardKey.Open),
+            ("Save PNG…", self.save_png, QtGui.QKeySequence.StandardKey.Save),
+            ("Export Knitout…", self.export_knitout, "Ctrl+Shift+E"),
+        ):
+            action = QtGui.QAction(label, self)
+            action.setShortcut(shortcut)
+            action.triggered.connect(callback)
+            file_menu.addAction(action)
+
+    def _simulation_action(self):
+        self.sim_action = QtGui.QAction("Simulate", self)
+        self.sim_action.triggered.connect(self.run_simulator)
+        self.menuBar().addAction(self.sim_action)
+    
+    def _tool_selection(self, controls):
+        controls.addWidget(QtWidgets.QLabel("Tool Selection"))
+        self.tool_group = QtWidgets.QButtonGroup(self)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.setSpacing(6)
+        controls.addLayout(buttons)
+
+        for name, value, display_character in TOOLS:
+            button = QtWidgets.QPushButton(display_character)
+            button.setFixedHeight(30)
+            button.setToolTip(name)
+            button.setCheckable(True)
+            button.setChecked(value == self.canvas.selected_tool)
+            self.tool_group.addButton(button, value)
+            buttons.addWidget(button, 1)
+        self.tool_group.idClicked.connect(self.select_tool)
+
+
     def _stitch_color_buttons(self, controls):
         controls.addWidget(QtWidgets.QLabel("Stitch Selection"))
         self.stitch_group = QtWidgets.QButtonGroup(self)
@@ -78,6 +117,24 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.stitch_group.idClicked.connect(self.select_stitch)
 
     def _dimension_controls(self, controls, width, height):
+        toggle = QtWidgets.QToolButton()
+        toggle.setText("Design Dimensions")
+        toggle.setCheckable(True)
+        toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        toggle.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        controls.addWidget(toggle)
+
+        properties = QtWidgets.QWidget()
+        properties_controls = QtWidgets.QVBoxLayout(properties)
+        properties_controls.setContentsMargins(0, 0, 0, 0)
+        controls.addWidget(properties)
+
+        def set_expanded(expanded):
+            properties.setVisible(expanded)
+            toggle.setArrowType(QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow)
+
+        toggle.toggled.connect(set_expanded)
+
         dimensions = QtWidgets.QFormLayout()
         self.width_spin = QtWidgets.QSpinBox()
         self.height_spin = QtWidgets.QSpinBox()
@@ -94,21 +151,17 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.stitch_ratio_spin.setValue(self.canvas.stitch_ratio)
         self.stitch_ratio_spin.setAccessibleName("Stitch width / height ratio")
         self.stitch_ratio_spin.setToolTip(
-            "Display width / height. 1.5 means 1.5 times as wide as tall. Changes apply immediately."
+           "Display width / height. Changes apply immediately."
         )
         self.stitch_ratio_spin.valueChanged.connect(self.canvas.set_stitch_ratio)
         dimensions.addRow("Stitch ratio", self.stitch_ratio_spin)
-        controls.addLayout(dimensions)
-        self._button(controls, "Resize", self.resize_pattern)
+        properties_controls.addLayout(dimensions)
+        self._button(properties_controls, "Resize", self.resize_pattern)
+        toggle.setChecked(True)
 
     def _action_buttons(self, controls):
         controls.addSpacing(12)
         self._button(controls, "Fit Canvas", self.canvas.fit_canvas)
-        self._button(controls, "Open PNG…", self.open_png)
-        self._button(controls, "Save PNG…", self.save_png)
-        self._button(controls, "Save Knitout…", self.export_knitout)
-        controls.addSpacing(12)
-        self.sim_button = self._button(controls, "Run Simulator", self.run_simulator)
 
     def _help_hint(self, controls):
         hint = QtWidgets.QLabel(
@@ -135,6 +188,10 @@ class DesignerWindow(QtWidgets.QMainWindow):
 
 
     # --- INTERACTION FUNCTIONS ---
+    def select_tool(self, value):
+        self.canvas.selected_tool = value
+        self.update_status()
+
     def select_stitch(self, value):
         self.canvas.stitch = value
         self.update_status()
@@ -198,7 +255,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         from .simulation import create_snapshot
 
         viewer = None
-        self.sim_button.setEnabled(False)
+        self.sim_action.setEnabled(False)
         self.statusBar().showMessage("Preparing simulator snapshot…")
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
@@ -215,7 +272,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.critical(self, "Could not run simulator", str(error))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-            self.sim_button.setEnabled(True)
+            self.sim_action.setEnabled(True)
 
     def _forget_simulation(self, viewer):
         if viewer in self.simulations:
