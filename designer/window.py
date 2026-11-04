@@ -4,7 +4,7 @@ from pathlib import Path
 from qtpy import QtCore, QtWidgets, QtGui
 
 from .canvas import PatternCanvas, TOOLS
-from .pattern import MAX_DIMENSION, STITCHES, open_pattern, save_knitout, save_pattern
+from .pattern import LINE_STITCHES, MAX_DIMENSION, STITCHES, open_pattern, save_knitout, save_pattern
 
 class DesignerWindow(QtWidgets.QMainWindow):
     def __init__(self, width=50, height=50, stitch_ratio=1.0, pattern_path=None):
@@ -26,7 +26,6 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self._stitch_color_buttons(controls)
         self._action_buttons(controls)
         controls.addStretch()
-        self._help_hint(controls)
         panel.setFixedWidth(max(215, controls.minimumSize().width()))
 
         central = QtWidgets.QWidget()
@@ -37,6 +36,8 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(central)
         self._mouse_position_widget() # small textbox showing  mouse position
         self.canvas.pattern_changed.connect(self.update_status) # reinstatiate canvas
+        self.canvas.line_selection_changed.connect(self.update_status)
+        self.canvas.pattern_changed.connect(self.update_stroke_size_controls)
         if pattern_path:
             self.load_pattern(pattern_path) # load default pattern
         self.update_status()
@@ -78,6 +79,25 @@ class DesignerWindow(QtWidgets.QMainWindow):
             buttons.addWidget(button, 1)
         self.tool_group.idClicked.connect(self.select_tool)
 
+        stroke_size = QtWidgets.QFormLayout()
+        self.stroke_width_spin = QtWidgets.QSpinBox()
+        self.stroke_height_spin = QtWidgets.QSpinBox()
+        for spin, label, value in (
+            (self.stroke_width_spin, "Stroke width (columns)", self.canvas.stitch_width),
+            (self.stroke_height_spin, "Stroke height (rows)", self.canvas.stitch_height),
+        ):
+            spin.setRange(1, MAX_DIMENSION)
+            spin.setValue(value)
+            spin.setAccessibleName(label)
+            spin.setToolTip("Resize the selected line and set the footprint for new Stitch and Line strokes.")
+            spin.valueChanged.connect(self.change_stroke_size)
+            stroke_size.addRow(label, spin)
+        controls.addLayout(stroke_size)
+        self.canvas.line_selection_changed.connect(self.update_stroke_size_controls)
+
+        self.flatten_button = self._button(controls, "Flatten lines", self.canvas.flatten_pattern_lines)
+        self.flatten_button.setToolTip("Merge pattern lines into stitch pixels and discard their geometry.")
+        self.flatten_button.setEnabled(False)
 
     def _stitch_color_buttons(self, controls):
         controls.addWidget(QtWidgets.QLabel("Stitch Selection"))
@@ -87,7 +107,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         controls.addLayout(buttons)
 
         # Makes buttons for stitch selection
-        for name, value, color in STITCHES:
+        for name, value, color in STITCHES + LINE_STITCHES:
             # Preview pixel colors
             color_base = QtGui.QColor(color)
             color_base.setAlpha(200)
@@ -96,19 +116,16 @@ class DesignerWindow(QtWidgets.QMainWindow):
 
             button = QtWidgets.QPushButton()
             button.setToolTip(name)
+            button.setAccessibleName(name)
             button.setCheckable(True)
             button.setChecked(value == self.canvas.stitch)
             button.setStyleSheet(
                 """QPushButton {
-                    padding: 8px;
-                    text-align: left;
-                    border-left: 12px solid;
                     background: """
                     + color_base.name(QtGui.QColor.NameFormat.HexArgb) +
                  """;
                 }
                 QPushButton:checked {
-                    font-weight: bold;
                     background: """
                     + color_hover.name(QtGui.QColor.NameFormat.HexArgb) + ';}'
             )
@@ -163,14 +180,6 @@ class DesignerWindow(QtWidgets.QMainWindow):
         controls.addSpacing(12)
         self._button(controls, "Fit Canvas", self.canvas.fit_canvas)
 
-    def _help_hint(self, controls):
-        hint = QtWidgets.QLabel(
-            "Left drag: draw\nWheel: zoom\nMiddle drag: pan\n\n"
-            #"Resize hides cells outside the\nnew size. Grow again to restore them."
-        )
-        hint.setWordWrap(True)
-        controls.addWidget(hint)
-
     def _mouse_position_widget(self):
         self.mouse_position_box = QtWidgets.QLineEdit("X: —    Y: —")
         self.mouse_position_box.setReadOnly(True)
@@ -193,11 +202,32 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.update_status()
 
     def select_stitch(self, value):
-        self.canvas.stitch = value
+        if value in (item[1] for item in LINE_STITCHES) and self.canvas.selected_tool != 1:
+            return
+        self.canvas.set_stitch(value)
         self.update_status()
 
+    def change_stroke_size(self):
+        self.canvas.set_stitch_size(self.stroke_width_spin.value(), self.stroke_height_spin.value())
+
+    def update_stroke_size_controls(self):
+        line = self.canvas.selected_line
+        width, height = (
+            (line.width, line.height) if line is not None
+            else (self.canvas.stitch_width, self.canvas.stitch_height)
+        )
+        with QtCore.QSignalBlocker(self.stroke_width_spin), QtCore.QSignalBlocker(self.stroke_height_spin):
+            self.stroke_width_spin.setValue(width)
+            self.stroke_height_spin.setValue(height)
+
     def update_status(self):
-        name = STITCHES[self.canvas.stitch][0]
+        self.flatten_button.setEnabled(bool(self.canvas.state.pattern.lines))
+        for _, value, _ in LINE_STITCHES:
+            self.stitch_group.button(value).setVisible(self.canvas.selected_tool == 1)
+        line = self.canvas.selected_line
+        stitch = line.value if line is not None else self.canvas.stitch
+        self.stitch_group.button(stitch).setChecked(True)
+        name = (STITCHES + LINE_STITCHES)[stitch][0]
         self.statusBar().showMessage(
             f"{self.canvas.grid_width} columns × {self.canvas.grid_height} rows · {name}"
         )
@@ -236,7 +266,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         path = self._output_path("Save pattern PNG", ".png", "PNG images (*.png)")
         if path:
             try:
-                save_pattern(path, self.canvas.pixels)
+                save_pattern(path, self.canvas.rendered_pixels)
                 self.pattern_path = Path(path)
                 self.statusBar().showMessage(f"Saved {path}")
             except (OSError, ValueError) as error:
@@ -246,7 +276,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         path = self._output_path("Save knitout", ".k", "Knitout files (*.k)")
         if path:
             try:
-                save_knitout(path, self.canvas.pixels.copy())
+                save_knitout(path, self.canvas.rendered_pixels)
                 self.statusBar().showMessage(f"Saved {path}")
             except Exception as error:
                 QtWidgets.QMessageBox.critical(self, "Could not save knitout", str(error))
@@ -259,7 +289,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage("Preparing simulator snapshot…")
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            viewer = create_snapshot(self.canvas.pixels.copy())
+            viewer = create_snapshot(self.canvas.rendered_pixels)
             viewer.plotter.app_window.signal_close.connect(lambda: self._forget_simulation(viewer))
             self.simulations.append(viewer)
             viewer.show(start_event_loop=False)

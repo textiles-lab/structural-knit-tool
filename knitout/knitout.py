@@ -1,4 +1,6 @@
 import numpy as np
+
+
 def _ensure_project_import_path():
     import os
     import sys
@@ -16,14 +18,19 @@ if __package__ in (None, ""):
         KnitoutGenerator,
         load_shape_mask_for_knitout,
     )
-    from knitout.generator_testing import (
+    from knitout.generator_alt_carriers import (
         TESTING_ALTERNATE_CARRIERS,
         TESTING_CARRIER_PASS_INTERVAL,
         TESTING_SETUP_ROWS_PER_CARRIER,
         KnitoutGeneratorTesting,
     )
     from knitout.language import KnittingStateTracker, KnitoutWriter
-    from knitout.patterns import TAG_SIZE, KnitoutPattern, get_tag_size, validate_pixel_data
+    from knitout.patterns import (
+        TAG_SIZE,
+        KnitoutPattern,
+        get_tag_size,
+        validate_pixel_data,
+    )
 else:
     from .generator import (
         DEFAULT_SHAPE_MARGIN,
@@ -31,7 +38,7 @@ else:
         KnitoutGenerator,
         load_shape_mask_for_knitout,
     )
-    from .generator_testing import (
+    from .generator_alt_carriers import (
         TESTING_ALTERNATE_CARRIERS,
         TESTING_CARRIER_PASS_INTERVAL,
         TESTING_SETUP_ROWS_PER_CARRIER,
@@ -70,6 +77,7 @@ def generate_knitout(
 
 SUPPORTED_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
 SINGLE_FILE_SEPARATOR_DROP_PASSES = 2
+
 
 def default_output_dir(input_path, leaf_name):
     from datetime import datetime
@@ -186,11 +194,15 @@ def collect_referenced_needles(knitout_text):
     for line in knitout_text.splitlines():
         if line.startswith(";"):
             continue
-        needles.update(re.findall(r"(?<![A-Za-z0-9_])([fb]-?\d+)(?![A-Za-z0-9_])", line))
+        needles.update(
+            re.findall(r"(?<![A-Za-z0-9_])([fb]-?\d+)(?![A-Za-z0-9_])", line)
+        )
     return sorted(needles, key=needle_sort_key)
 
 
-def separator_drop_lines(source_name, needles, drop_passes=SINGLE_FILE_SEPARATOR_DROP_PASSES):
+def separator_drop_lines(
+    source_name, needles, drop_passes=SINGLE_FILE_SEPARATOR_DROP_PASSES
+):
     lines = [f";separator drops after {source_name}"]
     if not needles:
         lines.append(";separator drops skipped; no needles found")
@@ -198,7 +210,9 @@ def separator_drop_lines(source_name, needles, drop_passes=SINGLE_FILE_SEPARATOR
 
     sorted_needles = sorted(needles, key=needle_sort_key)
     for pass_index in range(drop_passes):
-        ordered_needles = sorted_needles if pass_index % 2 == 0 else list(reversed(sorted_needles))
+        ordered_needles = (
+            sorted_needles if pass_index % 2 == 0 else list(reversed(sorted_needles))
+        )
         lines.append(f";separator drop pass {pass_index + 1}")
         for needle in ordered_needles:
             lines.append(f"drop {needle}")
@@ -218,7 +232,9 @@ def combine_knitout_files(generated_patterns):
     previous_path = first_path
     previous_needles = collect_referenced_needles(first_text)
     for path, text in generated_patterns[1:]:
-        combined_lines.extend(separator_drop_lines(previous_path.name, previous_needles))
+        combined_lines.extend(
+            separator_drop_lines(previous_path.name, previous_needles)
+        )
         _header, body = split_knitout_header(text)
         combined_lines.append(f";pattern start {path.name}")
         combined_lines.extend(body)
@@ -247,20 +263,22 @@ def generate_knitout_for_image(image_path, load_pattern_image, args):
     pattern_image_width = np.shape(pattern_image)[1]
     repeat_height = 1
     repeat_width = 1
-    
-    #depending on the parameters and the pattern dimensions, change the repeat scale. 
-    if(args.tile_to_width != None and args.tile_to_width > pattern_image_width):
-        repeat_width = args.tile_to_width//pattern_image_width
-    if(args.tile_to_height != None and args.tile_to_height > pattern_image_height):
-        repeat_height = args.tile_to_height//pattern_image_height
 
-    if (repeat_width != 1 or repeat_height != 1):
+    # depending on the parameters and the pattern dimensions, change the repeat scale.
+    if args.tile_to_width != None and args.tile_to_width > pattern_image_width:
+        repeat_width = args.tile_to_width // pattern_image_width
+    if args.tile_to_height != None and args.tile_to_height > pattern_image_height:
+        repeat_height = args.tile_to_height // pattern_image_height
+
+    if repeat_width != 1 or repeat_height != 1:
         print(f"Tiling by {repeat_width}x{repeat_height}")
-        pattern_image = np.tile(pattern_image,[repeat_height,repeat_width])
+        pattern_image = np.tile(pattern_image, [repeat_height, repeat_width])
 
     shape_mask = None
     if args.shape_path:
-        shape_mask = np.asarray(load_shape_mask_for_knitout(args.shape_path), dtype=bool)
+        shape_mask = np.asarray(
+            load_shape_mask_for_knitout(args.shape_path), dtype=bool
+        )
         if shape_mask.shape == source_shape:
             shape_mask = np.tile(shape_mask, [repeat_height, repeat_width])
         elif shape_mask.shape != np.shape(pattern_image):
@@ -365,7 +383,7 @@ def main(argv=None):
         "--shape-mask",
         dest="shape_path",
         type=str,
-        help="Path to a shape image file to use for shaping the pattern."
+        help="Path to a shape image file to use for shaping the pattern.",
     )
     parser.add_argument(
         "--shape-margin",
@@ -417,7 +435,10 @@ def main(argv=None):
     if output_arg and Path(output_arg).suffix:
         try:
             generated_patterns = [
-                (image_path, generate_knitout_for_image(image_path, load_pattern_image, args))
+                (
+                    image_path,
+                    generate_knitout_for_image(image_path, load_pattern_image, args),
+                )
                 for _input_path, image_path in input_pattern_paths
             ]
         except (FileNotFoundError, ValueError) as error:
@@ -431,12 +452,15 @@ def main(argv=None):
 
     for input_path, image_path in input_pattern_paths:
         try:
-            knitout_text = generate_knitout_for_image(image_path, load_pattern_image, args)
+            knitout_text = generate_knitout_for_image(
+                image_path, load_pattern_image, args
+            )
         except (FileNotFoundError, ValueError) as error:
             parser.error(str(error))
         output_path = output_file_for_pattern(input_path, image_path, output_arg)
         output_path.write_text(knitout_text, encoding="utf-8")
         print(f"Wrote {output_path}")
+
 
 if __name__ == "__main__":
     main()

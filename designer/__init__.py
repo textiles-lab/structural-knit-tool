@@ -1,7 +1,7 @@
-from .designer_state import DesignerStateTracker, LineGeometry
+from .designer_state import DesignerStateTracker, LayerData, LineGeometry, line_to_stitch
 
 # Data class information so we can ACCESS IT!!!
-__all__ = ["DesignerStateTracker", "LineGeometry", "DesignerWindow", "PatternCanvas"]
+__all__ = ["DesignerStateTracker", "LayerData", "LineGeometry", "line_to_stitch", "DesignerWindow", "PatternCanvas"]
 
 
 def __getattr__(name):

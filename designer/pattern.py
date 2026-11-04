@@ -7,6 +7,7 @@ from simulator.mesh.pattern_io import load_pattern_image
 
 
 STITCHES = (("Knit", 0, "#000000"), ("Interlock", 1, "#888888"), ("Purl", 2, "#eeeeee"))
+LINE_STITCHES = (("Mountain", 3, "#ff0000"), ("Valley", 4, "#0000ff"))
 GRAYSCALE = np.array([0, 136, 238], dtype=np.uint8)
 MAX_DIMENSION = 1000
 

@@ -340,7 +340,7 @@ class FEMSimulation:
         self._update_relaxation_state()
 
     def relax_to_convergence(self, max_steps=None):
-        """Run the solver until the fabric is relaxed or max_steps is reached."""
+        # Run the solver until the fabric is relaxed or max_steps is reached.
         if self.is_relaxed:
             return {
                 "steps": 0,
