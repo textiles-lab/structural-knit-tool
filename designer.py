@@ -4,7 +4,7 @@ import sys
 
 
 def grid_size(value):
-    from designer.pattern import MAX_DIMENSION
+    from designer.constants import MAX_DIMENSION
 
     value = int(value)
     if not 1 <= value <= MAX_DIMENSION:
@@ -22,7 +22,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     from qtpy import QtWidgets
-    from designer import DesignerWindow
+    from designer.window import DesignerWindow
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
     try:

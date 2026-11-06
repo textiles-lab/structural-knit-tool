@@ -1,0 +1,239 @@
+# Qt-free design state. Committed edits enter here; layers and lines handle their
+# own raster details. An undo stack can wrap these methods without involving Qt.
+
+from dataclasses import replace
+from numbers import Integral
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from .layer.constants import LAYERS, LAYER_DEFAULT_VALUES
+from .layer.layer_data import LayerData
+from .layer.raster import flood_fill, new_layer_buffer, paint_segment
+from .line.constants import LINE_STITCH_VALUES
+from .pattern.pattern_value import PatternValue
+
+
+class DesignerStateTracker:
+    def __init__(self, height: int, width: int):
+        self._pattern, self._shape, self._colors = (
+            LayerData(new_layer_buffer(layer, height, width)) for layer in LAYERS
+        )
+
+        # Active dimensions can be smaller than the buffers we're keeping around.
+        self._height = int(height)
+        self._width = int(width)
+        self._stitch_width = 1
+        self._stitch_height = 1
+
+    # Properties: accessible like ... canvas.height ect
+    @property
+    def height(self) -> int:
+        return self._height
+
+    @property
+    def width(self) -> int:
+        return self._width
+
+    @property
+    def stitch_width(self) -> int:
+        return self._stitch_width
+
+    @property
+    def stitch_height(self) -> int:
+        return self._stitch_height
+
+    def set_stitch_size(self, width: int, height: int) -> None:
+        """Set the shared footprint for future Stitch and Line strokes."""
+        self._stitch_width, self._stitch_height = int(width), int(height)
+
+    @property
+    def pattern(self) -> LayerData:
+        return self._pattern
+
+    @property
+    def shape(self) -> LayerData:
+        return self._shape
+
+    @property
+    def colors(self) -> LayerData:
+        return self._colors
+
+    def layer(self, name: str) -> LayerData:
+        if name not in LAYERS:
+            raise ValueError(f"Unknown layer: {name}")
+        return getattr(self, name)
+
+    @property
+    def active_pattern(self) -> NDArray[np.uint8]:
+        # These active slices are writable views, including when storage is larger.
+        return self._pattern.active_buffer(self.height, self.width)
+
+    @property
+    def active_shape(self) -> NDArray[np.bool_]:
+        return self._shape.active_buffer(self.height, self.width)
+
+    @property
+    def active_colors(self) -> NDArray[np.uint8]:
+        return self._colors.active_buffer(self.height, self.width)
+
+    # Smart resizing of buffers, I thought this was helpful because
+    # I kept accidentally fucking up and losing data.
+    def resize(self, *, height: int, width: int) -> None:
+        stored_height, stored_width = self._pattern.buffer.shape
+        if height > stored_height or width > stored_width:
+            pattern, shape, colors = (
+                new_layer_buffer(layer, max(height, stored_height), max(width, stored_width))
+                for layer in LAYERS
+            )
+            pattern[:stored_height, :stored_width] = self._pattern.buffer
+            shape[:stored_height, :stored_width] = self._shape.buffer
+            colors[:stored_height, :stored_width] = self._colors.buffer
+            self._pattern.buffer, self._shape.buffer, self._colors.buffer = (
+                pattern,
+                shape,
+                colors,
+            )
+        self._height, self._width = int(height), int(width)
+
+    # This way you will indeed lose data.
+    def crop_to_size(self) -> None:
+        pattern = self.active_pattern.copy(order="C")
+        shape = self.active_shape.copy(order="C")
+        colors = self.active_colors.copy(order="C")
+        self._pattern.buffer, self._shape.buffer, self._colors.buffer = (
+            pattern,
+            shape,
+            colors,
+        )
+
+    def set_pattern(self, pixels: ArrayLike) -> None:
+        pattern = np.array(pixels, dtype=np.uint8, copy=True)
+        height, width = pattern.shape
+        self._pattern, self._shape, self._colors = (
+            LayerData(pattern),
+            LayerData(new_layer_buffer("shape", height, width)),
+            LayerData(new_layer_buffer("colors", height, width)),
+        )
+        self._height, self._width = height, width
+
+    def clear_layer(self, layer) -> None:
+        # Reset one layer's pixels and geometry to a fresh layer's defaults.
+        data = self.layer(layer)
+        # Clear stored cells too, so growing the grid won't bring old data back.
+        # Fill in place to keep existing writable views and layer references working.
+        data.buffer.fill(LAYER_DEFAULT_VALUES[layer])
+        data.lines.clear()
+        data.guides.clear()
+
+    def add_line(self, layer, line) -> int:
+        data = self.layer(layer)
+        data.lines.append(line)
+        return len(data.lines) - 1
+
+    def update_line(
+        self, layer, index, *, start=None, end=None, value=None, width=None, height=None
+    ) -> bool:
+        data = self.layer(layer)
+        if (
+            isinstance(index, (bool, np.bool_))
+            or not isinstance(index, Integral)
+            or not 0 <= index < len(data.lines)
+        ):
+            raise IndexError("Line index is outside this layer.")
+        changes = {
+            name: item
+            for name, item in (
+                ("start", start),
+                ("end", end),
+                ("value", value),
+                ("width", width),
+                ("height", height),
+            )
+            if item is not None
+        }
+        line = data.lines[index]
+        candidate = replace(line, **changes)
+        if candidate == line:
+            return False
+        # Actual edits go through state methods; an undo stack can wrap these later.
+        # Keep references stable while selection still uses today's list indices.
+        for name in ("start", "end", "value", "width", "height"):
+            setattr(line, name, getattr(candidate, name))
+        return True
+
+    def remove_lines(self, layer, indices) -> bool:
+        lines = self.layer(layer).lines
+        indices = sorted(set(indices), reverse=True)
+        if not indices:
+            return False
+        # Check the whole set first so a bad index can't leave half a deletion.
+        if any(index < 0 or index >= len(lines) for index in indices):
+            raise IndexError("Line index is outside this layer.")
+        # Work backwards so removing one line doesn't shift the next one's index.
+        # The canvas clears its selection after this; other layer lists don't move.
+        for index in indices:
+            del lines[index]
+        return True
+
+    def composite_layer(self, layer: str, *, lines=None) -> NDArray:
+        # Display/export gets a temporary raster. The editable buffer and lines stay put.
+        return self.layer(layer).composite(
+            self.height, self.width, lines=lines, convert_folds=layer == "pattern",
+        )
+
+    def composite_pattern(self, *, lines=None) -> NDArray[np.uint8]:
+        return self.composite_layer("pattern", lines=lines)
+
+    def composite_shape(self, *, lines=None) -> NDArray[np.bool_]:
+        return self.composite_layer("shape", lines=lines)
+
+    def composite_colors(self, *, lines=None) -> NDArray[np.uint8]:
+        return self.composite_layer("colors", lines=lines)
+
+    def flatten_pattern_lines(self) -> bool:
+        return self.flatten_layer("pattern")
+
+    def flatten_layer(self, layer: str) -> bool:
+        data = self.layer(layer)
+        if not data.lines:
+            return False
+        # Include hidden cells, and rasterize a copy before touching the real buffer.
+        pixels = data.composite(*data.buffer.shape[:2], convert_folds=layer == "pattern")
+        data.buffer[:] = pixels
+        data.lines.clear()
+        return True
+
+    # Might wanna rename this eventually:
+    def paint_segment(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        stitch: int,
+    ) -> bool:
+        if stitch not in (PatternValue.KNIT, PatternValue.INTERLOCK, PatternValue.PURL):
+            raise ValueError(
+                "Pixel stitches must be 0 (Knit), 1 (Interlock), or 2 (Purl)."
+            )
+        return self.paint_layer_segment("pattern", start, end, stitch)
+
+    def paint_layer_segment(self, layer, start, end, value) -> bool:
+        data = self.layer(layer)
+        return paint_segment(
+            data.active_buffer(self.height, self.width), start, end, value,
+            stroke_width=self.stitch_width, stroke_height=self.stitch_height,
+        )
+
+    def flood_fill_layer(self, layer, cell: tuple[int, int], value) -> bool:
+        # Fill an edge-connected composite region into the active raster, preserving vectors.
+        data = self.layer(layer)
+        # if layer == "pattern" and value in LINE_STITCH_VALUES:
+        #    raise ValueError("Fold values are available only for editable lines.")
+        col, row = cell
+        if not (0 <= col < self.width and 0 <= row < self.height):
+            return False
+
+        return flood_fill(
+            data.active_buffer(self.height, self.width),
+            self.composite_layer(layer), cell, value,
+        )

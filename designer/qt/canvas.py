@@ -1,0 +1,710 @@
+# Canvas helpers/associated UI code. this file mostly includes QT-facing logic 
+# handling drawing widgets and updating UI states described in /components/
+#
+# NOTE: A  significant portion of this code (canvas.py) was written prior to our lab's statement on AI,
+# and thus it retains artefacts partially written by an LLM (Codex), we manually
+# verified and read through the code for correctness. 
+#
+#
+# Please see our lab statement here: https://textiles.cs.cmu.edu/ai/
+import math
+
+import numpy as np
+from qtpy import QtCore, QtGui, QtWidgets
+
+from ..components.layer.constants import LAYERS
+from ..components.layer.layer_edit_state import LayerEditState
+from ..components.line.constants import (
+    LINE_HANDLE_RADIUS, LINE_HIT_TOLERANCE, LINE_MODE_RASTER_ALPHA,
+    LINE_OVERLAY_HALO_WIDTH, LINE_OVERLAY_WIDTH, LINE_SELECTED_OVERLAY_WIDTH,
+    LINE_STITCHES, LINE_STITCH_VALUES,
+)
+from ..components.line.line_clipboard import LineClipboard
+from ..components.line.line_geometry import LineGeometry
+from ..components.line.line_gesture import LineGesture
+from ..components.line.line_group_gesture import LineGroupGesture
+from ..components.pattern.constants import GRAYSCALE, STITCHES
+from ..components.pattern.pattern_value import PatternValue
+from ..components.tool.constants import TOOLS
+from ..components.tool.tool_type import ToolType
+from ..components.designer_state import DesignerStateTracker
+from .qt_utils import event_position, rgba_image
+from ..components.utils import (
+    point_distance, point_segment_distance, shape_boundary_segments,
+    stroke_spans,
+)
+
+# These Qt color objects belong to presentation, not the document's stored values.
+STITCH_COLORS = {
+    value: QtGui.QColor(color).getRgb() for _, value, color in STITCHES + LINE_STITCHES
+}
+
+
+class PatternCanvas(QtWidgets.QWidget):
+    pattern_changed = QtCore.Signal()
+    grid_position_changed = QtCore.Signal(int, int)
+    line_selection_changed = QtCore.Signal()
+    layer_changed = QtCore.Signal(str)
+    design_changed = QtCore.Signal()
+
+    def __init__(self, width=50, height=50, parent=None, *, stitch_ratio=1.0):
+        super().__init__(parent)
+        self.state = DesignerStateTracker(height=height, width=width)
+        self._active_layer = "pattern"
+        self._layer_edits = {
+            "pattern": LayerEditState(PatternValue.KNIT),
+            "shape": LayerEditState(True),
+            "colors": LayerEditState((0, 0, 0, 255)),
+        }
+        self._shape_outline_mask = None
+        self._shape_outline_path = QtGui.QPainterPath()
+        self._stitch_ratio = float(stitch_ratio)
+        self.cell_size = 10.0
+        self.origin = QtCore.QPointF()
+        self._fit_view = True
+        self._painting = False
+        self._last_cell = None
+        self._pan_position = None
+        self._mouse_position = None
+        self._line_gesture = None
+        self._line_clipboard = LineClipboard()
+        self.setMouseTracking(True)
+        self.setMinimumSize(360, 320)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setCursor(QtCore.Qt.CrossCursor)
+        self._refresh_image()
+
+    # Canvas-facing accessors; the state owns the actual design data.
+    @property
+    def active_layer(self):
+        return self._active_layer
+
+    @property
+    def active_layer_data(self):
+        return self.state.layer(self.active_layer)
+
+    @property
+    def _edit(self):
+        return self._layer_edits[self.active_layer]
+
+    @property
+    def drawing_value(self):
+        return self._edit.value
+
+    @property
+    def stitch(self):
+        """The Pattern layer's drawing value, independent of the active layer."""
+        return self._layer_edits["pattern"].value
+
+    @stitch.setter
+    def stitch(self, value):
+        self._layer_edits["pattern"].value = value
+
+    @property
+    def _line_selection(self):
+        return self._edit.selection
+
+    def set_active_layer(self, layer):
+        """Switch editing contexts without changing design data or the shared viewport."""
+        if layer not in LAYERS:
+            raise ValueError(f"Unknown layer: {layer}")
+        if layer == self.active_layer:
+            return
+        self.cancel_gesture()
+        self._pan_position = None
+        self.setCursor(QtCore.Qt.CrossCursor)
+        self._edit.width, self._edit.height = self.stitch_width, self.stitch_height
+        self._active_layer = layer
+        self.state.set_stitch_size(self._edit.width, self._edit.height)
+        self._refresh_image()
+        self.update()
+        self.layer_changed.emit(layer)
+        self.line_selection_changed.emit()
+
+    @property
+    def pixels(self):
+        return self.state.active_pattern
+
+    @property
+    def rendered_pixels(self):
+        """Committed output only: no preview, selection handles, or display overlays."""
+        return self.state.composite_pattern()
+
+    @property
+    def selected_tool(self):
+        return self._edit.tool
+
+    @selected_tool.setter
+    def selected_tool(self, value):
+        if value not in (tool[1] for tool in TOOLS):
+            raise ValueError(f"Unknown tool: {value}")
+        if value != self.selected_tool:
+            self.cancel_gesture()
+            self._edit.tool = ToolType(value)
+            if self.active_layer == "pattern" and value != ToolType.LINE and self.stitch in LINE_STITCH_VALUES:
+                self.stitch = PatternValue.INTERLOCK
+            self.line_selection_changed.emit()
+            self.update()
+
+    @property
+    def grid_width(self):
+        return self.state.width
+
+    @property
+    def grid_height(self):
+        return self.state.height
+
+    @property
+    def stitch_width(self):
+        return self.state.stitch_width
+
+    @property
+    def stitch_height(self):
+        return self.state.stitch_height
+
+    @property
+    def selected_line(self):
+        """The primary line, used to show the group's current value and size."""
+        return self._selected_line() if self.selected_tool == ToolType.LINE else None
+
+    @property
+    def selected_lines(self):
+        """Selected geometry in drawing order, rather than the order it was clicked."""
+        if self.selected_tool != ToolType.LINE:
+            return []
+        return [self.active_layer_data.lines[index] for index in sorted(self._line_selection.indices)]
+
+    def _update_selected_lines(self, **changes):
+        # The primary line fills the controls; changing a control edits the whole group.
+        if self.selected_tool != ToolType.LINE:
+            return
+        changed = False
+        for index in self._line_selection.indices:
+            if self.state.update_line(self.active_layer, index, **changes):
+                changed = True
+        if changed:
+            self._changed()
+
+    def set_stitch(self, value):
+        """Assign a stitch to future strokes and the selected editable lines."""
+        if self.active_layer != "pattern":
+            raise ValueError("Use set_drawing_value() to edit shaping or colors.")
+        self.set_drawing_value(value)
+
+    def set_drawing_value(self, value):
+        if self.active_layer == "pattern" and self.selected_tool != ToolType.LINE and value in LINE_STITCH_VALUES:
+            raise ValueError("Fold values are available only in Line mode.")
+        self.cancel_gesture()
+        self._edit.value = value
+        self._update_selected_lines(value=value)
+        self.line_selection_changed.emit()
+
+    def set_stitch_size(self, width, height):
+        self.cancel_gesture()
+        self.state.set_stitch_size(width, height)
+        self._edit.width, self._edit.height = self.stitch_width, self.stitch_height
+        self._update_selected_lines(
+            width=self.stitch_width, height=self.stitch_height,
+        )
+
+    @property
+    def stitch_ratio(self):
+        return self._stitch_ratio
+
+    @property
+    def cell_width(self):
+        return self.cell_size * self.stitch_ratio
+
+    @property
+    def cell_height(self):
+        return self.cell_size
+
+    def set_stitch_ratio(self, value):
+        self._stitch_ratio = float(value)
+        self.cancel_gesture()
+        self.fit_canvas()
+
+    def _display_lines(self):
+        # Swap a preview into a temporary list; don't edit the committed layer list.
+        lines = list(self.active_layer_data.lines)
+        gesture = self._line_gesture
+        if isinstance(gesture, LineGroupGesture):
+            for index, preview in gesture.previews.items():
+                lines[index] = preview
+        elif gesture is not None:
+            if gesture.index is None:
+                lines.append(gesture.preview)
+            else:
+                lines[gesture.index] = gesture.preview
+        return lines
+
+    def _refresh_image(self):
+        lines = self._display_lines()
+        gray = GRAYSCALE[self.state.composite_pattern(
+            lines=lines if self.active_layer == "pattern" else None,
+        )]
+        shape = self.state.composite_shape(lines=lines if self.active_layer == "shape" else None)
+        rgba = np.empty((*gray.shape, 4), dtype=np.uint8)
+        rgba[..., :3] = gray[..., None]
+        rgba[..., 3] = 255
+        if self.active_layer == "shape":
+            rows, cols = np.indices(gray.shape)
+            checker = np.where((rows + cols) % 2, 210, 240).astype(np.uint8)
+            rgba[..., :3] = np.where(shape, 255, checker)[..., None]
+        elif self.active_layer == "colors":
+            colors = self.state.composite_colors(lines=lines).astype(np.uint32)
+            alpha = colors[..., 3:4]
+            rgba[..., :3] = (colors[..., :3] * alpha + rgba[..., :3] * (255 - alpha) + 127) // 255
+        self._image = rgba_image(rgba)
+        line_rgba = rgba.copy()
+        if self.active_layer == "pattern":
+            line_rgba[..., 3] = LINE_MODE_RASTER_ALPHA
+        for line in lines:
+            for row, first, last in stroke_spans(
+                line.start, line.end, self.grid_width, self.grid_height,
+                stroke_width=line.width, stroke_height=line.height,
+            ):
+                # Keep the converted stitch color; only emphasize line opacity.
+                line_rgba[row, first:last, 3] = 255
+        self._line_mode_image = rgba_image(line_rgba)
+        if self._shape_outline_mask is None or not np.array_equal(shape, self._shape_outline_mask):
+            path = QtGui.QPainterPath()
+            for start, end in shape_boundary_segments(shape):
+                path.moveTo(*start)
+                path.lineTo(*end)
+            self._shape_outline_mask = shape.copy()
+            self._shape_outline_path = path
+
+    def _changed(self):
+        # The state stays Qt-free; the widget announces successful edits to the UI.
+        self._refresh_image()
+        self.update()
+        self.pattern_changed.emit()
+        self.design_changed.emit()
+
+    def set_pattern(self, pixels):
+        self.state.set_pattern(pixels)
+        for edit in self._layer_edits.values():
+            edit.selection.select_only(None)
+        self.cancel_gesture()
+        self.fit_canvas()
+        self._changed()
+
+    def resize_grid(self, width, height):
+        self.state.resize(height=height, width=width)
+        self.cancel_gesture()
+        self.fit_canvas()
+        self._changed()
+
+    def clear_active_layer(self):
+        # Drop the preview first so releasing a drag can't recreate a cleared line.
+        self.cancel_gesture()
+        self.state.clear_layer(self.active_layer)
+        self._line_selection.select_only(None)
+        self._changed()
+        self.line_selection_changed.emit()
+
+    def flatten_pattern_lines(self):
+        self.cancel_gesture()
+        if self.state.flatten_pattern_lines():
+            self._layer_edits["pattern"].selection.select_only(None)
+            self._changed()
+
+    def flatten_active_lines(self):
+        self.cancel_gesture()
+        if self.state.flatten_layer(self.active_layer):
+            self._line_selection.select_only(None)
+            self._changed()
+
+    def delete_selected_lines(self):
+        """Delete this layer's selected lines, leaving pixels and guides alone."""
+        if self.selected_tool != ToolType.LINE:
+            return
+        self.cancel_gesture()
+        if self.state.remove_lines(self.active_layer, self._line_selection.indices):
+            # Deletion shifts list indices. Clear this selection before drawing again.
+            # Persistent groups/undo can introduce stable geometry IDs later.
+            self._line_selection.select_only(None)
+            self._changed()
+            self.line_selection_changed.emit()
+
+    def copy_selected_lines(self):
+        if self.selected_lines:
+            # Copy committed geometry, even if a drag preview is currently on screen.
+            self._line_clipboard.copy(self.active_layer, self.selected_lines)
+
+    def paste_lines(self):
+        if self.selected_tool != ToolType.LINE:
+            return
+        self.cancel_gesture()
+        lines = self._line_clipboard.paste(self.active_layer)
+        if not lines:
+            return
+        self._line_selection.select_only(None)
+        for line in lines:
+            self._line_selection.add(self.state.add_line(self.active_layer, line))
+        # New copies sit above the originals and become the selection for the next drag.
+        self._changed()
+        self.line_selection_changed.emit()
+
+    def cancel_gesture(self):
+        # Drop temp edit.
+        self._painting = False
+        self._last_cell = None
+        self._line_gesture = None
+        self._refresh_image()
+        self.update()
+
+    def fit_canvas(self):
+        self._fit_view = True
+        self.cell_size = min(
+            128.0,
+            max(1, self.width() - 32) / (self.grid_width * self.stitch_ratio),
+            max(1, self.height() - 32) / self.grid_height,
+        )
+        self.origin = QtCore.QPointF(
+            (self.width() - self.grid_width * self.cell_width) / 2,
+            (self.height() - self.grid_height * self.cell_height) / 2,
+        )
+        self.update()
+        self.update_mouse_position(self._mouse_position)
+
+    def grid_position(self, position):
+        offset = position - self.origin
+        return QtCore.QPointF(offset.x() / self.cell_width, offset.y() / self.cell_height)
+
+    def cell_at(self, position):
+        point = self.grid_position(position)
+        return math.floor(point.x()), math.floor(point.y())
+
+    def update_mouse_position(self, position):
+        self._mouse_position = position
+        if position is not None and QtCore.QRectF(self.rect()).contains(position):
+            col, row = self.cell_at(position)
+            if 0 <= col < self.grid_width and 0 <= row < self.grid_height:
+                self.grid_position_changed.emit(col, row)
+                return
+        self.grid_position_changed.emit(-1, -1)
+
+    def zoom_at(self, position, factor):
+        anchor = self.grid_position(position)
+        # Large imported grids can initially fit at less than one screen pixel/cell.
+        self.cell_size = min(128.0, max(0.05, self.cell_size * factor))
+        self.origin = position - QtCore.QPointF(
+            anchor.x() * self.cell_width, anchor.y() * self.cell_height,
+        )
+        self._fit_view = False
+        self.update()
+        self.update_mouse_position(self._mouse_position)
+
+    def pan_by(self, delta):
+        self.origin += delta
+        self._fit_view = False
+        self.update()
+        self.update_mouse_position(self._mouse_position)
+
+    def paint_to(self, position):
+        cell = self.cell_at(position)
+        changed = self.state.paint_layer_segment(
+            self.active_layer, self._last_cell or cell, cell, self.drawing_value,
+        )
+        self._last_cell = cell
+        if changed:
+            self._changed()
+
+    def fill_at(self, position):
+        if self.state.flood_fill_layer(self.active_layer, self.cell_at(position), self.drawing_value):
+            self._changed()
+
+    def _cell_center(self, cell):
+        return self.origin + QtCore.QPointF(
+            (cell[0] + 0.5) * self.cell_width,
+            (cell[1] + 0.5) * self.cell_height,
+        )
+
+    def _selected_line(self):
+        index = self._line_selection.primary
+        if index is not None and index < len(self.active_layer_data.lines):
+            return self.active_layer_data.lines[index]
+        return None
+
+    @staticmethod
+    def _point_distance(first, second):
+        return point_distance((first.x(), first.y()), (second.x(), second.y()))
+
+    def _hit_line(self, position):
+        cell = self.cell_at(position)
+        for index in range(len(self.active_layer_data.lines) - 1, -1, -1):
+            line = self.active_layer_data.lines[index]
+            if line.contains_cell(cell):
+                return index
+            start, end = self._cell_center(line.start), self._cell_center(line.end)
+            # Hit tolerance stays in screen pixels even when the grid is zoomed.
+            if point_segment_distance(
+                (position.x(), position.y()), (start.x(), start.y()), (end.x(), end.y()),
+            ) <= LINE_HIT_TOLERANCE:
+                return index
+        return None
+
+    def _begin_line(self, position, force_new=False, additive=False):
+        cell = self.cell_at(position)
+        if not (0 <= cell[0] < self.grid_width and 0 <= cell[1] < self.grid_height):
+            if not additive:
+                self._line_selection.select_only(None)
+            self.line_selection_changed.emit()
+            self.update()
+            return
+
+        mode, index = "draw", None
+        selected = self._selected_line()
+        if not force_new:
+            # Only a single selection gets handles. Ctrl always picks whole lines,
+            # including at endpoints, so adding a line doesn't accidentally resize it.
+            if selected is not None and len(self._line_selection.indices) == 1 and not additive:
+                for endpoint in ("start", "end"):
+                    if self._point_distance(position, self._cell_center(getattr(selected, endpoint))) <= LINE_HIT_TOLERANCE:
+                        mode, index = endpoint, self._line_selection.primary
+                        break
+            if index is None:
+                index = self._hit_line(position)
+                if index is not None:
+                    mode = "move"
+
+        if mode == "move":
+            already_selected = index in self._line_selection.indices
+            if not additive and not already_selected:
+                self._line_selection.select_only(index)
+            else:
+                self._line_selection.add(index)
+            # Wait until release to toggle an existing member off. That leaves the
+            # whole selection available if this turns out to be a Ctrl-drag instead.
+            self._line_gesture = LineGroupGesture(
+                cell,
+                {item: self.active_layer_data.lines[item] for item in self._line_selection.indices},
+                toggle_on_click=index if additive and already_selected else None,
+            )
+        elif index is not None:
+            original = self.active_layer_data.lines[index]
+            self._line_gesture = LineGesture(mode, cell, original, index, original)
+        elif additive and not force_new:
+            # Ctrl-clicking empty space keeps the current group and doesn't draw.
+            return
+        else:
+            self._line_selection.select_only(None)
+            preview = LineGeometry(
+                cell, cell, self.drawing_value, width=self.stitch_width, height=self.stitch_height,
+            )
+            self._line_gesture = LineGesture("draw", cell, preview)
+        # Gestures own copies. Cancelling a drag leaves the document untouched.
+        self.line_selection_changed.emit()
+        self._refresh_image()
+        self.update()
+
+    def _update_line_preview(self, position):
+        if self._line_gesture is None:
+            return
+        self._line_gesture.update(self.cell_at(position))
+        self._refresh_image()
+        self.update()
+
+    def _finish_line(self, position):
+        self._update_line_preview(position)
+        gesture = self._line_gesture
+        if gesture is None:
+            return
+        # One release commits one edit. Previews never go through the state API.
+        if isinstance(gesture, LineGroupGesture):
+            changed = False
+            if gesture.toggle_on_click is not None and not gesture.moved:
+                self._line_selection.toggle(gesture.toggle_on_click)
+            else:
+                for index, preview in gesture.previews.items():
+                    if self.state.update_line(
+                        self.active_layer, index, start=preview.start, end=preview.end,
+                    ):
+                        changed = True
+        elif gesture.index is None:
+            index = self.state.add_line(self.active_layer, gesture.preview)
+            self._line_selection.select_only(index)
+            changed = True
+        else:
+            changed = self.state.update_line(
+                self.active_layer, gesture.index,
+                start=gesture.preview.start, end=gesture.preview.end,
+            )
+        self.cancel_gesture()
+        if changed:
+            self._changed()
+        self.line_selection_changed.emit()
+
+    def mousePressEvent(self, event):
+        position = event_position(event)
+        self.update_mouse_position(position)
+        if event.button() == QtCore.Qt.MiddleButton:
+            self.cancel_gesture()
+            self._pan_position = position
+            self.setCursor(QtCore.Qt.ClosedHandCursor)
+        elif event.button() == QtCore.Qt.LeftButton:
+            self.setFocus(QtCore.Qt.MouseFocusReason)
+            self.cancel_gesture()
+            if self.selected_tool == ToolType.LINE:
+                self._begin_line(
+                    position,
+                    force_new=bool(event.modifiers() & QtCore.Qt.ShiftModifier),
+                    additive=bool(event.modifiers() & QtCore.Qt.ControlModifier),
+                )
+            elif self.selected_tool == ToolType.BUCKET:
+                self.fill_at(position)
+            else:
+                self._painting = True
+                self.paint_to(position)
+        else:
+            event.ignore()
+            return
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        position = event_position(event)
+        self._mouse_position = position
+        if self._pan_position is not None:
+            self.pan_by(position - self._pan_position)
+            self._pan_position = position
+        elif event.buttons() & QtCore.Qt.LeftButton:
+            if self._line_gesture is not None:
+                self._update_line_preview(position)
+            elif self._painting:
+                self.paint_to(position)
+        self.update_mouse_position(position)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.update_mouse_position(event_position(event))
+        if event.button() == QtCore.Qt.MiddleButton:
+            self._pan_position = None
+            self.setCursor(QtCore.Qt.CrossCursor)
+        elif event.button() == QtCore.Qt.LeftButton:
+            if self._line_gesture is not None:
+                self._finish_line(event_position(event))
+            elif self._painting:
+                self.paint_to(event_position(event))
+            self._painting = False
+            self._last_cell = None
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() == QtCore.Qt.Key_Escape:
+            self.cancel_gesture()
+            event.accept()
+        elif self.selected_tool == ToolType.LINE:
+            # Keep these on the canvas, so Ctrl+C / Backspace still edit text when
+            # a spinbox or another input has focus. Other tools don't consume them.
+            if event.key() in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace):
+                self.delete_selected_lines()
+            elif event.matches(QtGui.QKeySequence.Copy):
+                self.copy_selected_lines()
+            elif event.matches(QtGui.QKeySequence.Paste):
+                self.paste_lines()
+            else:
+                super().keyPressEvent(event)
+                return
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        self.cancel_gesture()
+        super().focusOutEvent(event)
+
+    def wheelEvent(self, event):
+        self._mouse_position = event_position(event)
+        delta = event.angleDelta().y()
+        if delta:
+            self.zoom_at(self._mouse_position, 1.2 ** (max(-10, min(10, delta / 120))))
+        else:
+            self.update_mouse_position(self._mouse_position)
+        event.accept()
+
+    def leaveEvent(self, event):
+        self.update_mouse_position(None)
+        super().leaveEvent(event)
+
+    def resizeEvent(self, event):
+        if self._fit_view:
+            self.fit_canvas()
+        super().resizeEvent(event)
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.fillRect(self.rect(), QtGui.QColor("#d9dde1"))
+        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, False)
+        rect = QtCore.QRectF(
+            self.origin.x(), self.origin.y(),
+            self.grid_width * self.cell_width, self.grid_height * self.cell_height,
+        )
+        painter.drawImage(rect, self._line_mode_image if self.selected_tool == ToolType.LINE else self._image)
+        painter.setPen(QtGui.QPen(QtGui.QColor("#6d747b"), 1))
+        painter.drawRect(rect)
+        if min(self.cell_width, self.cell_height) >= 8:
+            painter.setPen(QtGui.QPen(QtGui.QColor(100, 110, 120, 90), 1))
+            # Only draw grid lines that intersect the viewport.
+            left = max(0, math.ceil(-self.origin.x() / self.cell_width))
+            right = min(self.grid_width, math.floor((self.width() - self.origin.x()) / self.cell_width))
+            top = max(0, math.ceil(-self.origin.y() / self.cell_height))
+            bottom = min(self.grid_height, math.floor((self.height() - self.origin.y()) / self.cell_height))
+            for col in range(left, right + 1):
+                x = self.origin.x() + col * self.cell_width
+                painter.drawLine(QtCore.QPointF(x, rect.top()), QtCore.QPointF(x, rect.bottom()))
+            for row in range(top, bottom + 1):
+                y = self.origin.y() + row * self.cell_height
+                painter.drawLine(QtCore.QPointF(rect.left(), y), QtCore.QPointF(rect.right(), y))
+        painter.save()
+        painter.setClipRect(rect.adjusted(-2, -2, 2, 2))
+        transform = QtGui.QTransform()
+        transform.translate(self.origin.x(), self.origin.y())
+        transform.scale(self.cell_width, self.cell_height)
+        outline = transform.map(self._shape_outline_path)
+        for color, width in (("black", 3), ("white", 1)):
+            pen = QtGui.QPen(QtGui.QColor(color), width)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.drawPath(outline)
+        painter.restore()
+        self._draw_line_overlays(painter, rect)
+
+    def _draw_line_overlays(self, painter, rect):
+        lines = self._display_lines()
+        selected = set(self._line_selection.indices) if self.selected_tool == ToolType.LINE else set()
+        if isinstance(self._line_gesture, LineGesture):
+            index = self._line_gesture.index
+            selected = {len(lines) - 1 if index is None else index}
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        # Draw the selection last so it stays distinguishable at intersections.
+        order = [index for index in range(len(lines)) if index not in selected]
+        order.extend(index for index in range(len(lines)) if index in selected)
+        for index in order:
+            line = lines[index]
+            is_selected = index in selected
+            if self.active_layer == "pattern":
+                color = QtGui.QColor(*STITCH_COLORS[line.value])
+            elif self.active_layer == "shape":
+                color = QtGui.QColor("white" if line.value else "#555555")
+            else:
+                color = QtGui.QColor(*line.value) if line.value[3] else QtGui.QColor("#555555")
+            color.setAlpha(255)
+            start, end = self._cell_center(line.start), self._cell_center(line.end)
+            width = LINE_SELECTED_OVERLAY_WIDTH if is_selected else LINE_OVERLAY_WIDTH
+            brightness = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+            halo = QtGui.QColor("white" if brightness < 128 else "black")
+            painter.setPen(QtGui.QPen(halo, width + LINE_OVERLAY_HALO_WIDTH))
+            painter.drawLine(start, end)
+            painter.setPen(QtGui.QPen(color, width, QtCore.Qt.DashLine))
+            painter.drawLine(start, end)
+            # Group dragging moves whole lines. Handles return when only one is selected.
+            if is_selected and len(selected) == 1:
+                painter.setPen(QtGui.QPen(color, 1))
+                painter.setBrush(QtGui.QColor("white"))
+                for point in (start, end):
+                    painter.drawEllipse(point, LINE_HANDLE_RADIUS, LINE_HANDLE_RADIUS)
+        painter.restore()

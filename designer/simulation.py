@@ -1,7 +1,8 @@
+# Open a simulator viewer from the editor's committed raster snapshot.
 import json
 from pathlib import Path
 
-from .pattern import validate_grid
+import numpy as np
 
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "simulator" / "data" / "config.json"
@@ -14,7 +15,7 @@ def create_snapshot(pixels):
     from simulator.solver import FEMSimulation
     from simulator.visualizer import Visualizer
 
-    snapshot = validate_grid(pixels)
+    snapshot = np.array(pixels, dtype=np.uint8, copy=True)
     with CONFIG_PATH.open(encoding="utf-8") as file:
         config = json.load(file)
     bend = copy_bend_parameters(config["physics"])

@@ -3,8 +3,15 @@ from pathlib import Path
 
 from qtpy import QtCore, QtWidgets, QtGui
 
-from .canvas import PatternCanvas, TOOLS
-from .pattern import LINE_STITCHES, MAX_DIMENSION, STITCHES, open_pattern, save_knitout, save_pattern
+from .components.io import open_pattern, save_knitout, save_pattern
+from .components.layer.constants import LAYERS, LAYER_LABELS
+from .components.line.constants import LINE_STITCHES
+from .components.pattern.constants import STITCHES
+from .components.tool.constants import TOOLS
+from .components.tool.tool_type import ToolType
+from .constants import MAX_DIMENSION
+from .qt.canvas import PatternCanvas
+from .qt.qt_utils import add_button
 
 class DesignerWindow(QtWidgets.QMainWindow):
     def __init__(self, width=50, height=50, stitch_ratio=1.0, pattern_path=None):
@@ -13,6 +20,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.resize(1000, 800)
         self.simulations = [] # Simulation instances
         self.pattern_path = None
+        self._paint_color = (0, 0, 0, 255)
         self.canvas = PatternCanvas(width, height, stitch_ratio=stitch_ratio)
         self._file_menu()
         self._simulation_action()
@@ -23,7 +31,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         controls.setContentsMargins(12, 12, 12, 12)
         self._dimension_controls(controls, width, height)
         self._tool_selection(controls)
-        self._stitch_color_buttons(controls)
+        self._layer_value_controls(controls)
         self._action_buttons(controls)
         controls.addStretch()
         panel.setFixedWidth(max(215, controls.minimumSize().width()))
@@ -32,17 +40,36 @@ class DesignerWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(panel)
-        layout.addWidget(self.canvas, 1)
+        canvas_area = QtWidgets.QWidget()
+        canvas_layout = QtWidgets.QVBoxLayout(canvas_area)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_layout.setSpacing(0)
+        layer_panel = QtWidgets.QFrame()
+        layer_panel.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        layer_layout = QtWidgets.QHBoxLayout(layer_panel)
+        layer_layout.addWidget(QtWidgets.QLabel("Layers"))
+        self.layer_tabs = QtWidgets.QTabBar()
+        self.layer_tabs.setAccessibleName("Design layers")
+        self.layer_tabs.setExpanding(False)
+        for name in LAYER_LABELS:
+            self.layer_tabs.addTab(name)
+        self.layer_tabs.currentChanged.connect(lambda index: self.canvas.set_active_layer(LAYERS[index]))
+        layer_layout.addWidget(self.layer_tabs)
+        layer_layout.addStretch()
+        canvas_layout.addWidget(layer_panel)
+        canvas_layout.addWidget(self.canvas, 1)
+        layout.addWidget(canvas_area, 1)
         self.setCentralWidget(central)
         self._mouse_position_widget() # small textbox showing  mouse position
         self.canvas.pattern_changed.connect(self.update_status) # reinstatiate canvas
         self.canvas.line_selection_changed.connect(self.update_status)
+        self.canvas.layer_changed.connect(self.update_status)
         self.canvas.pattern_changed.connect(self.update_stroke_size_controls)
         if pattern_path:
             self.load_pattern(pattern_path) # load default pattern
         self.update_status()
 
-    # --- UI OBJECT INSTATIATION ---
+    # --- UI SETUP ---
     def _file_menu(self):
         menu_bar = self.menuBar()
         menu_bar.setNativeMenuBar(False)
@@ -72,7 +99,12 @@ class DesignerWindow(QtWidgets.QMainWindow):
         for name, value, display_character in TOOLS:
             button = QtWidgets.QPushButton(display_character)
             button.setFixedHeight(30)
-            button.setToolTip(name)
+            button.setToolTip(
+                "Line: drag to draw or move. Shift-drag draws over existing lines.\n"
+                "Ctrl-click selects multiple lines; drag a selected line to move the group.\n"
+                "Ctrl+C / Ctrl+V copy and paste within this layer. Delete / Backspace deletes."
+                if value == ToolType.LINE else name
+            )
             button.setCheckable(True)
             button.setChecked(value == self.canvas.selected_tool)
             self.tool_group.addButton(button, value)
@@ -89,14 +121,14 @@ class DesignerWindow(QtWidgets.QMainWindow):
             spin.setRange(1, MAX_DIMENSION)
             spin.setValue(value)
             spin.setAccessibleName(label)
-            spin.setToolTip("Resize the selected line and set the footprint for new Stitch and Line strokes.")
+            spin.setToolTip("Resize the selected lines and set the footprint for new Brush and Line strokes in this layer.")
             spin.valueChanged.connect(self.change_stroke_size)
             stroke_size.addRow(label, spin)
         controls.addLayout(stroke_size)
         self.canvas.line_selection_changed.connect(self.update_stroke_size_controls)
 
-        self.flatten_button = self._button(controls, "Flatten lines", self.canvas.flatten_pattern_lines)
-        self.flatten_button.setToolTip("Merge pattern lines into stitch pixels and discard their geometry.")
+        self.flatten_button = add_button(controls, "Flatten lines", self.canvas.flatten_active_lines)
+        self.flatten_button.setToolTip("Merge the active layer's lines into its pixels and discard their geometry.")
         self.flatten_button.setEnabled(False)
 
     def _stitch_color_buttons(self, controls):
@@ -132,6 +164,52 @@ class DesignerWindow(QtWidgets.QMainWindow):
             self.stitch_group.addButton(button, value)
             buttons.addWidget(button, 1)
         self.stitch_group.idClicked.connect(self.select_stitch)
+
+    def _layer_value_controls(self, controls):
+        self.layer_value_stack = QtWidgets.QStackedWidget()
+        self.layer_value_stack.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Maximum)
+        controls.addWidget(self.layer_value_stack)
+        for layer in LAYERS:
+            page = QtWidgets.QWidget()
+            layout = QtWidgets.QVBoxLayout(page)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setAlignment(QtCore.Qt.AlignTop)
+            self.layer_value_stack.addWidget(page)
+            if layer == "pattern":
+                self._stitch_color_buttons(layout)
+            elif layer == "shape":
+                layout.addWidget(QtWidgets.QLabel("Shaping"))
+                self.shape_group = QtWidgets.QButtonGroup(self)
+                row = QtWidgets.QHBoxLayout()
+                layout.addLayout(row)
+                for text, value in (("Include", 1), ("Exclude", 0)):
+                    button = QtWidgets.QPushButton(text)
+                    button.setCheckable(True)
+                    button.setStyleSheet("QPushButton:checked { border: 2px solid #0078d4; padding: 3px; }")
+                    self.shape_group.addButton(button, value)
+                    row.addWidget(button)
+                self.shape_group.idClicked.connect(lambda value: self.canvas.set_drawing_value(bool(value)))
+            else:
+                layout.addWidget(QtWidgets.QLabel("Color"))
+                self.color_group = QtWidgets.QButtonGroup(self)
+                self.color_button = add_button(layout, "Choose color…", self.choose_color)
+                self.erase_color_button = add_button(layout, "Transparent eraser", self.erase_color)
+                for button, value in ((self.color_button, 0), (self.erase_color_button, 1)):
+                    button.setCheckable(True)
+                    button.setStyleSheet("QPushButton:checked { border: 2px solid #0078d4; padding: 3px; }")
+                    self.color_group.addButton(button, value)
+
+    def choose_color(self):
+        value = self.canvas.selected_line.value if self.canvas.selected_line else self.canvas.drawing_value
+        initial = value if value[3] else self._paint_color
+        color = QtWidgets.QColorDialog.getColor(QtGui.QColor(*initial), self, "Choose layer color")
+        if color.isValid():
+            self._paint_color = (*color.getRgb()[:3], 255)
+            self.canvas.set_drawing_value(self._paint_color)
+        self.update_status()
+
+    def erase_color(self):
+        self.canvas.set_drawing_value((0, 0, 0, 0))
 
     def _dimension_controls(self, controls, width, height):
         toggle = QtWidgets.QToolButton()
@@ -173,12 +251,16 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.stitch_ratio_spin.valueChanged.connect(self.canvas.set_stitch_ratio)
         dimensions.addRow("Stitch ratio", self.stitch_ratio_spin)
         properties_controls.addLayout(dimensions)
-        self._button(properties_controls, "Resize", self.resize_pattern)
+        add_button(properties_controls, "Resize", self.resize_pattern)
         toggle.setChecked(True)
 
     def _action_buttons(self, controls):
         controls.addSpacing(12)
-        self._button(controls, "Fit Canvas", self.canvas.fit_canvas)
+        clear_button = add_button(controls, "Clear layer", self.canvas.clear_active_layer)
+        clear_button.setToolTip(
+            "Reset the current layer's pixels, lines, and guides, including hidden data."
+        )
+        add_button(controls, "Fit Canvas", self.canvas.fit_canvas)
 
     def _mouse_position_widget(self):
         self.mouse_position_box = QtWidgets.QLineEdit("X: —    Y: —")
@@ -189,20 +271,13 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.statusBar().addPermanentWidget(self.mouse_position_box)
         self.canvas.grid_position_changed.connect(self.update_mouse_position)
 
-    def _button(self, layout, label, callback):
-        button = QtWidgets.QPushButton(label)
-        button.clicked.connect(callback)
-        layout.addWidget(button)
-        return button
-
-
     # --- INTERACTION FUNCTIONS ---
     def select_tool(self, value):
         self.canvas.selected_tool = value
         self.update_status()
 
     def select_stitch(self, value):
-        if value in (item[1] for item in LINE_STITCHES) and self.canvas.selected_tool != 1:
+        if value in (item[1] for item in LINE_STITCHES) and self.canvas.selected_tool != ToolType.LINE:
             return
         self.canvas.set_stitch(value)
         self.update_status()
@@ -221,15 +296,35 @@ class DesignerWindow(QtWidgets.QMainWindow):
             self.stroke_height_spin.setValue(height)
 
     def update_status(self):
-        self.flatten_button.setEnabled(bool(self.canvas.state.pattern.lines))
+        layer = self.canvas.active_layer
+        self.flatten_button.setEnabled(bool(self.canvas.active_layer_data.lines))
+        index = LAYERS.index(layer)
+        with QtCore.QSignalBlocker(self.layer_tabs):
+            self.layer_tabs.setCurrentIndex(index)
+        self.layer_value_stack.setCurrentIndex(index)
+        self.tool_group.button(self.canvas.selected_tool).setChecked(True)
         for _, value, _ in LINE_STITCHES:
-            self.stitch_group.button(value).setVisible(self.canvas.selected_tool == 1)
+            self.stitch_group.button(value).setVisible(self.canvas.selected_tool == ToolType.LINE)
         line = self.canvas.selected_line
-        stitch = line.value if line is not None else self.canvas.stitch
-        self.stitch_group.button(stitch).setChecked(True)
-        name = (STITCHES + LINE_STITCHES)[stitch][0]
+        value = line.value if line is not None else self.canvas.drawing_value
+        if layer == "pattern":
+            self.stitch_group.button(value).setChecked(True)
+            name = (STITCHES + LINE_STITCHES)[value][0]
+        elif layer == "shape":
+            self.shape_group.button(int(value)).setChecked(True)
+            name = "Include" if value else "Exclude"
+        else:
+            self.color_group.button(0 if value[3] else 1).setChecked(True)
+            name = QtGui.QColor(*value).name() if value[3] else "Transparent eraser"
+            swatch = QtGui.QColor(*(value if value[3] else self._paint_color)).name()
+            self.color_button.setStyleSheet(
+                f"QPushButton {{ border-left: 12px solid {swatch}; }}"
+                "QPushButton:checked { border: 2px solid #0078d4; padding: 3px;"
+                f" border-left: 12px solid {swatch}; }}"
+            )
+        layer_name = LAYER_LABELS[index]
         self.statusBar().showMessage(
-            f"{self.canvas.grid_width} columns × {self.canvas.grid_height} rows · {name}"
+            f"{self.canvas.grid_width} columns × {self.canvas.grid_height} rows · {layer_name} · {name}"
         )
 
     def update_mouse_position(self, col, row):
@@ -266,6 +361,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         path = self._output_path("Save pattern PNG", ".png", "PNG images (*.png)")
         if path:
             try:
+                # Output gets a temporary composite; editable lines remain in the design.
                 save_pattern(path, self.canvas.rendered_pixels)
                 self.pattern_path = Path(path)
                 self.statusBar().showMessage(f"Saved {path}")
