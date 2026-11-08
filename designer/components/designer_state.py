@@ -1,8 +1,4 @@
-# Qt-free design state. Committed edits enter here; layers and lines handle their
-# own raster details. An undo stack can wrap these methods without involving Qt.
-
 from dataclasses import replace
-from numbers import Integral
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -12,6 +8,7 @@ from .layer.layer_data import LayerData
 from .layer.raster import flood_fill, new_layer_buffer, paint_segment
 from .line.constants import LINE_STITCH_VALUES
 from .pattern.pattern_value import PatternValue
+from .selection.section_data import SectionData, erase_section
 
 
 class DesignerStateTracker:
@@ -44,7 +41,7 @@ class DesignerStateTracker:
         return self._stitch_height
 
     def set_stitch_size(self, width: int, height: int) -> None:
-        """Set the shared footprint for future Stitch and Line strokes."""
+        # Set the shared footprint for future Stitch and Line strokes.
         self._stitch_width, self._stitch_height = int(width), int(height)
 
     @property
@@ -126,21 +123,34 @@ class DesignerStateTracker:
         data.lines.clear()
         data.guides.clear()
 
-    def add_line(self, layer, line) -> int:
+    def set_layer_pixels(self, name: str, pixels: ArrayLike) -> None:
+        # Replace one layer, growing each active axis to fit without resampling.
+        # Copy first, including when pixels is a view of this state.
+        pixels = np.array(pixels, dtype=self.layer(name).buffer.dtype, copy=True)
+        height, width = pixels.shape[:2]
+        self.resize(height=max(self.height, height), width=max(self.width, width))
+        self.clear_layer(name)
+        self.layer(name).buffer[:height, :width] = pixels
+
+    def capture_section(self, layer, rectangle):
+        return SectionData.capture(self.layer(layer), rectangle)
+
+    def erase_section(self, layer, rectangle):
+        erase_section(self.layer(layer), rectangle, LAYER_DEFAULT_VALUES[layer])
+
+    def place_section(self, layer, placement):
+        placement.apply(self.layer(layer), self.width, self.height, LAYER_DEFAULT_VALUES[layer])
+
+    def add_line(self, layer, line, *, guides=False) -> int:
         data = self.layer(layer)
-        data.lines.append(line)
-        return len(data.lines) - 1
+        lines = data.guides if guides else data.lines
+        lines.append(line)
+        return len(lines) - 1
 
     def update_line(
-        self, layer, index, *, start=None, end=None, value=None, width=None, height=None
+        self, layer, index, *, guides=False, start=None, end=None, value=None, width=None, height=None
     ) -> bool:
         data = self.layer(layer)
-        if (
-            isinstance(index, (bool, np.bool_))
-            or not isinstance(index, Integral)
-            or not 0 <= index < len(data.lines)
-        ):
-            raise IndexError("Line index is outside this layer.")
         changes = {
             name: item
             for name, item in (
@@ -152,24 +162,22 @@ class DesignerStateTracker:
             )
             if item is not None
         }
-        line = data.lines[index]
+        line = (data.guides if guides else data.lines)[index]
         candidate = replace(line, **changes)
         if candidate == line:
             return False
-        # Actual edits go through state methods; an undo stack can wrap these later.
+        # The canvas records one history snapshot around each committed action.
         # Keep references stable while selection still uses today's list indices.
         for name in ("start", "end", "value", "width", "height"):
             setattr(line, name, getattr(candidate, name))
         return True
 
-    def remove_lines(self, layer, indices) -> bool:
-        lines = self.layer(layer).lines
+    def remove_lines(self, layer, indices, *, guides=False) -> bool:
+        data = self.layer(layer)
+        lines = data.guides if guides else data.lines
         indices = sorted(set(indices), reverse=True)
         if not indices:
             return False
-        # Check the whole set first so a bad index can't leave half a deletion.
-        if any(index < 0 or index >= len(lines) for index in indices):
-            raise IndexError("Line index is outside this layer.")
         # Work backwards so removing one line doesn't shift the next one's index.
         # The canvas clears its selection after this; other layer lists don't move.
         for index in indices:

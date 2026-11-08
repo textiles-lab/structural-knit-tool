@@ -3,7 +3,10 @@ from pathlib import Path
 
 from qtpy import QtCore, QtWidgets, QtGui
 
-from .components.io import open_pattern, save_knitout, save_pattern
+from .components.io import (
+    load_design, open_layer_png, open_pattern, save_design, save_knitout, save_layer_png,
+)
+from .components.designer_state import DesignerStateTracker
 from .components.layer.constants import LAYERS, LAYER_LABELS
 from .components.line.constants import LINE_STITCHES
 from .components.pattern.constants import STITCHES
@@ -11,7 +14,7 @@ from .components.tool.constants import TOOLS
 from .components.tool.tool_type import ToolType
 from .constants import MAX_DIMENSION
 from .qt.canvas import PatternCanvas
-from .qt.qt_utils import add_button
+from .qt.qt_utils import add_button, color_button
 
 class DesignerWindow(QtWidgets.QMainWindow):
     def __init__(self, width=50, height=50, stitch_ratio=1.0, pattern_path=None):
@@ -20,19 +23,24 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.resize(1000, 800)
         self.simulations = [] # Simulation instances
         self.pattern_path = None
+        self.design_path = None
+        self._png_paths = {}
         self._paint_color = (0, 0, 0, 255)
         self.canvas = PatternCanvas(width, height, stitch_ratio=stitch_ratio)
         self._file_menu()
+        self._edit_menu()
         self._simulation_action()
         
         # Side panel
         panel = QtWidgets.QWidget()
         controls = QtWidgets.QVBoxLayout(panel)
         controls.setContentsMargins(12, 12, 12, 12)
+        self._undo_redo(controls)
         self._dimension_controls(controls, width, height)
         self._tool_selection(controls)
         self._layer_value_controls(controls)
-        self._action_buttons(controls)
+        self._section_controls(controls)
+        self._clear_fit(controls)
         controls.addStretch()
         panel.setFixedWidth(max(215, controls.minimumSize().width()))
 
@@ -65,9 +73,13 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.canvas.line_selection_changed.connect(self.update_status)
         self.canvas.layer_changed.connect(self.update_status)
         self.canvas.pattern_changed.connect(self.update_stroke_size_controls)
+        self.canvas.dimensions_changed.connect(self._sync_dimensions)
+        self.canvas.history_changed.connect(self.update_undo)
+        self.canvas.section_changed.connect(self.update_status)
         if pattern_path:
             self.load_pattern(pattern_path) # load default pattern
         self.update_status()
+        self.update_undo()
 
     # --- UI SETUP ---
     def _file_menu(self):
@@ -75,19 +87,39 @@ class DesignerWindow(QtWidgets.QMainWindow):
         menu_bar.setNativeMenuBar(False)
         file_menu = menu_bar.addMenu("&File")
         for label, callback, shortcut in (
-            ("Open PNG…", self.open_png, QtGui.QKeySequence.StandardKey.Open),
-            ("Save PNG…", self.save_png, QtGui.QKeySequence.StandardKey.Save),
-            ("Export Knitout…", self.export_knitout, "Ctrl+Shift+E"),
+            ("Open JSON…", self.open_json, QtGui.QKeySequence.StandardKey.Open),
+            ("Save JSON…", self.save_json, QtGui.QKeySequence.StandardKey.Save),
         ):
             action = QtGui.QAction(label, self)
             action.setShortcut(shortcut)
             action.triggered.connect(callback)
             file_menu.addAction(action)
+        file_menu.addSeparator()
+        for title, callback in (("Import PNG", self.import_png), ("Export PNG", self.export_png)):
+            submenu = file_menu.addMenu(title)
+            for layer, label in zip(LAYERS, ("Pattern", "Shape", "Colors")):
+                action = submenu.addAction(label + "…")
+                action.triggered.connect(lambda checked=False, name=layer, handler=callback: handler(name))
+        file_menu.addSeparator()
+        action = file_menu.addAction("Export Knitout…")
+        action.setShortcut("Ctrl+Shift+E")
+        action.triggered.connect(self.export_knitout)
 
     def _simulation_action(self):
         self.sim_action = QtGui.QAction("Simulate", self)
         self.sim_action.triggered.connect(self.run_simulator)
         self.menuBar().addAction(self.sim_action)
+
+    def _edit_menu(self):
+        menu = self.menuBar().addMenu("&Edit")
+        self.undo_action = menu.addAction("Undo")
+        self.undo_action.setShortcut(QtGui.QKeySequence.StandardKey.Undo)
+        self.undo_action.setEnabled(False)
+        self.undo_action.triggered.connect(self.canvas.undo)
+        self.redo_action = menu.addAction("Redo")
+        self.redo_action.setShortcuts([QtGui.QKeySequence("Ctrl+Shift+Z"), QtGui.QKeySequence("Ctrl+Y")])
+        self.redo_action.setEnabled(False)
+        self.redo_action.triggered.connect(self.canvas.redo)
     
     def _tool_selection(self, controls):
         controls.addWidget(QtWidgets.QLabel("Tool Selection"))
@@ -99,17 +131,31 @@ class DesignerWindow(QtWidgets.QMainWindow):
         for name, value, display_character in TOOLS:
             button = QtWidgets.QPushButton(display_character)
             button.setFixedHeight(30)
+            button.setFixedWidth(max(32, button.fontMetrics().horizontalAdvance(display_character) + 16))
+            button.setAccessibleName(name)
             button.setToolTip(
                 "Line: drag to draw or move. Shift-drag draws over existing lines.\n"
-                "Ctrl-click selects multiple lines; drag a selected line to move the group.\n"
+                "Ctrl-click selects multiple lines; right-drag box-selects enclosed endpoints.\n"
                 "Ctrl+C / Ctrl+V copy and paste within this layer. Delete / Backspace deletes."
-                if value == ToolType.LINE else name
+                if value == ToolType.LINE else
+                "Guide: drag to draw or move a guide, including outside the grid.\n"
+                "Shift-drag draws a new guide; Ctrl-click selects multiple guides.\n"
+                "Delete removes selected guides. Guides belong to this layer and never affect output."
+                if value == ToolType.GUIDE else
+                "Select: drag a rectangle; drag inside it to move its pixels and enclosed lines.\n"
+                "Ctrl+C copies, Ctrl+V previews a paste, Delete erases. Shift-drag starts a new selection.\n"
+                "Drag a paste or stamp preview, then Apply / Enter to commit; Escape cancels."
+                if value == ToolType.SELECT else name
             )
             button.setCheckable(True)
             button.setChecked(value == self.canvas.selected_tool)
             self.tool_group.addButton(button, value)
             buttons.addWidget(button, 1)
         self.tool_group.idClicked.connect(self.select_tool)
+        self.guides_toggle_button = add_button(
+            controls, "Hide guides", lambda: self.canvas.set_guides_visible(not self.canvas.guides_visible),
+        )
+        self.clear_guides_button = add_button(controls, "Clear guides", self.canvas.clear_guides)
 
         stroke_size = QtWidgets.QFormLayout()
         self.stroke_width_spin = QtWidgets.QSpinBox()
@@ -138,29 +184,9 @@ class DesignerWindow(QtWidgets.QMainWindow):
         buttons.setSpacing(6)
         controls.addLayout(buttons)
 
-        # Makes buttons for stitch selection
         for name, value, color in STITCHES + LINE_STITCHES:
-            # Preview pixel colors
-            color_base = QtGui.QColor(color)
-            color_base.setAlpha(200)
-            color_hover = QtGui.QColor(color)
-            color_hover.setAlpha(250)
-
-            button = QtWidgets.QPushButton()
-            button.setToolTip(name)
-            button.setAccessibleName(name)
-            button.setCheckable(True)
+            button = color_button(name, color)
             button.setChecked(value == self.canvas.stitch)
-            button.setStyleSheet(
-                """QPushButton {
-                    background: """
-                    + color_base.name(QtGui.QColor.NameFormat.HexArgb) +
-                 """;
-                }
-                QPushButton:checked {
-                    background: """
-                    + color_hover.name(QtGui.QColor.NameFormat.HexArgb) + ';}'
-            )
             self.stitch_group.addButton(button, value)
             buttons.addWidget(button, 1)
         self.stitch_group.idClicked.connect(self.select_stitch)
@@ -181,13 +207,12 @@ class DesignerWindow(QtWidgets.QMainWindow):
                 layout.addWidget(QtWidgets.QLabel("Shaping"))
                 self.shape_group = QtWidgets.QButtonGroup(self)
                 row = QtWidgets.QHBoxLayout()
+                row.setSpacing(6)
                 layout.addLayout(row)
                 for text, value in (("Include", 1), ("Exclude", 0)):
-                    button = QtWidgets.QPushButton(text)
-                    button.setCheckable(True)
-                    button.setStyleSheet("QPushButton:checked { border: 2px solid #0078d4; padding: 3px; }")
+                    button = color_button(text, "#000000" if value else "#ffffff")
                     self.shape_group.addButton(button, value)
-                    row.addWidget(button)
+                    row.addWidget(button, 1)
                 self.shape_group.idClicked.connect(lambda value: self.canvas.set_drawing_value(bool(value)))
             else:
                 layout.addWidget(QtWidgets.QLabel("Color"))
@@ -252,10 +277,48 @@ class DesignerWindow(QtWidgets.QMainWindow):
         dimensions.addRow("Stitch ratio", self.stitch_ratio_spin)
         properties_controls.addLayout(dimensions)
         add_button(properties_controls, "Resize", self.resize_pattern)
-        toggle.setChecked(True)
+        set_expanded(False)
 
-    def _action_buttons(self, controls):
+    def _section_controls(self, controls):
+        self.section_controls = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(self.section_controls)
+        layout.setContentsMargins(0, 0, 0, 0)
+        controls.addWidget(self.section_controls)
+        row = QtWidgets.QHBoxLayout()
+        layout.addLayout(row)
+        self.copy_section_button = add_button(row, "Copy", self.canvas.copy_section)
+        self.paste_section_button = add_button(row, "Paste", self.canvas.paste_section)
+        row = QtWidgets.QHBoxLayout()
+        layout.addLayout(row)
+        self.stamp_section_button = add_button(row, "Stamp", self.canvas.stamp_section)
+        self.erase_section_button = add_button(row, "Erase", self.canvas.erase_selected_section)
+        repeat_layout = QtWidgets.QFormLayout()
+        layout.addLayout(repeat_layout)
+        self.repeat_x_spin = QtWidgets.QSpinBox()
+        self.repeat_y_spin = QtWidgets.QSpinBox()
+        for label, spin in (("X repeats", self.repeat_x_spin), ("Y repeats", self.repeat_y_spin)):
+            spin.setRange(1, MAX_DIMENSION)
+            spin.setValue(1)
+            spin.setAccessibleName(label)
+            spin.setToolTip("Total tile count, including the first copy. Preview updates immediately; Apply commits it.")
+            spin.valueChanged.connect(lambda: self.canvas.set_section_repeats(
+                self.repeat_x_spin.value(), self.repeat_y_spin.value(),
+            ))
+            repeat_layout.addRow(label, spin)
+        row = QtWidgets.QHBoxLayout()
+        layout.addLayout(row)
+        self.apply_section_button = add_button(row, "Apply", self.canvas.apply_section)
+        self.cancel_section_button = add_button(row, "Cancel", lambda: self.canvas.cancel_gesture())
+
+    def _undo_redo(self, controls):
         controls.addSpacing(12)
+        history_row = QtWidgets.QHBoxLayout()
+        controls.addLayout(history_row)
+        self.undo_button = add_button(history_row, "Undo", self.canvas.undo)
+        self.redo_button = add_button(history_row, "Redo", self.canvas.redo)
+        self.undo_button.setToolTip("Undo the last design edit (Ctrl+Z). Keeps up to five actions in this session.")
+
+    def _clear_fit(self, controls):
         clear_button = add_button(controls, "Clear layer", self.canvas.clear_active_layer)
         clear_button.setToolTip(
             "Reset the current layer's pixels, lines, and guides, including hidden data."
@@ -297,7 +360,25 @@ class DesignerWindow(QtWidgets.QMainWindow):
 
     def update_status(self):
         layer = self.canvas.active_layer
-        self.flatten_button.setEnabled(bool(self.canvas.active_layer_data.lines))
+        guide_tool = self.canvas.selected_tool == ToolType.GUIDE
+        select_tool = self.canvas.selected_tool == ToolType.SELECT
+        self.flatten_button.setEnabled(bool(self.canvas.active_layer_data.lines) and not (guide_tool or select_tool))
+        self.clear_guides_button.setEnabled(bool(self.canvas.active_layer_data.guides))
+        self.clear_guides_button.setVisible(guide_tool)
+        self.guides_toggle_button.setVisible(guide_tool)
+        self.guides_toggle_button.setText("Hide guides" if self.canvas.guides_visible else "Show guides")
+        self.section_controls.setVisible(select_tool)
+        placing = self.canvas.placing_section
+        has_section = self.canvas.section_rectangle is not None and not placing
+        self.copy_section_button.setEnabled(has_section)
+        self.paste_section_button.setEnabled(self.canvas.can_paste_section and not placing)
+        self.stamp_section_button.setEnabled(has_section)
+        self.erase_section_button.setEnabled(has_section)
+        self.apply_section_button.setVisible(placing)
+        self.cancel_section_button.setVisible(placing)
+        self.stroke_width_spin.setEnabled(not (guide_tool or select_tool))
+        self.stroke_height_spin.setEnabled(not (guide_tool or select_tool))
+        self.layer_value_stack.setVisible(not (guide_tool or select_tool))
         index = LAYERS.index(layer)
         with QtCore.QSignalBlocker(self.layer_tabs):
             self.layer_tabs.setCurrentIndex(index)
@@ -305,7 +386,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.tool_group.button(self.canvas.selected_tool).setChecked(True)
         for _, value, _ in LINE_STITCHES:
             self.stitch_group.button(value).setVisible(self.canvas.selected_tool == ToolType.LINE)
-        line = self.canvas.selected_line
+        line = self.canvas.selected_line if not guide_tool else None
         value = line.value if line is not None else self.canvas.drawing_value
         if layer == "pattern":
             self.stitch_group.button(value).setChecked(True)
@@ -323,9 +404,19 @@ class DesignerWindow(QtWidgets.QMainWindow):
                 f" border-left: 12px solid {swatch}; }}"
             )
         layer_name = LAYER_LABELS[index]
+        if guide_tool:
+            name = "Guide"
+        elif select_tool:
+            name = "Select"
         self.statusBar().showMessage(
             f"{self.canvas.grid_width} columns × {self.canvas.grid_height} rows · {layer_name} · {name}"
         )
+
+    def update_undo(self):
+        self.undo_action.setEnabled(self.canvas.can_undo)
+        self.undo_button.setEnabled(self.canvas.can_undo)
+        self.redo_action.setEnabled(self.canvas.can_redo)
+        self.redo_button.setEnabled(self.canvas.can_redo)
 
     def update_mouse_position(self, col, row):
         text = f"({col}, {row})" if col >= 0 and row >= 0 else "(-, -)"
@@ -335,38 +426,82 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.canvas.resize_grid(self.width_spin.value(), self.height_spin.value())
 
     def load_pattern(self, path):
-        self.canvas.set_pattern(open_pattern(path))
+        # Startup loading replaces the document and adopts the file's dimensions.
+        if Path(path).suffix.lower() == ".json":
+            self.canvas.set_design(load_design(path))
+            self.design_path = Path(path)
+        else:
+            pixels = open_pattern(path)
+            state = DesignerStateTracker(height=pixels.shape[0], width=pixels.shape[1])
+            state.set_layer_pixels("pattern", pixels)
+            self.canvas.set_design(state)
+            self.design_path = None
+        self._png_paths.clear()
         self.pattern_path = Path(path)
+        self._sync_dimensions()
+
+    def _sync_dimensions(self):
         self.width_spin.setValue(self.canvas.grid_width)
         self.height_spin.setValue(self.canvas.grid_height)
 
-    def open_png(self):
+    def open_json(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open pattern", str(self.pattern_path or ""), "PNG images (*.png)"
+            self, "Open design JSON", str(self.design_path or ""), "JSON designs (*.json)"
         )
         if path:
             try:
-                self.load_pattern(path)
+                self.canvas.set_design(load_design(path))
+                self.design_path = Path(path)
+                self.pattern_path = Path(path)
+                self._png_paths.clear()
+                self._sync_dimensions()
             except (OSError, ValueError) as error:
-                QtWidgets.QMessageBox.critical(self, "Could not open pattern", str(error))
+                QtWidgets.QMessageBox.critical(self, "Could not open design", str(error))
 
-    def _output_path(self, title, suffix, file_filter):
-        default = self.pattern_path.with_suffix(suffix) if self.pattern_path else Path("pattern" + suffix)
+    def _output_path(self, title, suffix, file_filter, *, default=None):
+        if default is None:
+            source = self.design_path or self.pattern_path
+            default = source.with_suffix(suffix) if source else Path("pattern" + suffix)
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, title, str(default), file_filter)
         if path and not Path(path).suffix:
             path += suffix
         return path
 
-    def save_png(self):
-        path = self._output_path("Save pattern PNG", ".png", "PNG images (*.png)")
+    def save_json(self):
+        path = self._output_path("Save design JSON", ".json", "JSON designs (*.json)")
         if path:
             try:
-                # Output gets a temporary composite; editable lines remain in the design.
-                save_pattern(path, self.canvas.rendered_pixels)
-                self.pattern_path = Path(path)
+                save_design(path, self.canvas.state)
+                self.design_path = Path(path)
                 self.statusBar().showMessage(f"Saved {path}")
             except (OSError, ValueError) as error:
-                QtWidgets.QMessageBox.critical(self, "Could not save pattern", str(error))
+                QtWidgets.QMessageBox.critical(self, "Could not save design", str(error))
+
+    def import_png(self, layer):
+        initial = self._png_paths.get(layer) or self.design_path or self.pattern_path or ""
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, f"Import {layer} PNG", str(initial), "PNG images (*.png)"
+        )
+        if path:
+            try:
+                self.canvas.set_layer_pixels(layer, open_layer_png(path, layer))
+                self._png_paths[layer] = Path(path)
+                self._sync_dimensions()
+            except (OSError, ValueError) as error:
+                QtWidgets.QMessageBox.critical(self, "Could not import PNG", str(error))
+
+    def export_png(self, layer):
+        source = self.design_path or self.pattern_path or Path("pattern.json")
+        default = source.with_name(f"{source.stem}_{layer}.png")
+        path = self._output_path(
+            f"Export {layer} PNG", ".png", "PNG images (*.png)", default=default,
+        )
+        if path:
+            try:
+                save_layer_png(path, layer, self.canvas.state.composite_layer(layer))
+                self.statusBar().showMessage(f"Saved {path}")
+            except (OSError, ValueError) as error:
+                QtWidgets.QMessageBox.critical(self, "Could not export PNG", str(error))
 
     def export_knitout(self):
         path = self._output_path("Save knitout", ".k", "Knitout files (*.k)")

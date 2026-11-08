@@ -1,7 +1,6 @@
 # Editable grid geometry and its stitch behavior, independent of the canvas view.
 
 from dataclasses import dataclass
-from numbers import Integral
 
 import numpy as np
 
@@ -18,14 +17,6 @@ class LineGeometry:
     value: int | bool | tuple[int, int, int, int] = PatternValue.KNIT
     width: int = 1
     height: int = 1
-
-    def __post_init__(self):
-        for point in (self.start, self.end):
-            if len(point) != 2 or any(
-                isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral)
-                for value in point
-            ):
-                raise ValueError("Line endpoints must be integer (x, y) cell coordinates.")
 
     def contains_cell(self, cell: tuple[int, int]) -> bool:
         # Check the swept footprint, not just the thin line between endpoints.

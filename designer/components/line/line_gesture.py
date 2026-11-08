@@ -13,10 +13,6 @@ class LineGesture:
     original: LineGeometry | None = None
 
     def __post_init__(self):
-        if self.mode not in ("draw", "start", "end"):
-            raise ValueError(f"Unknown line gesture: {self.mode}")
-        if self.mode != "draw" and self.original is None:
-            raise ValueError("Editing an existing line needs its original geometry.")
         # Keep copies so dragging never leaks into the line we're editing.
         self.preview = replace(self.preview)
         if self.original is not None:

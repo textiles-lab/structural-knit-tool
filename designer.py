@@ -14,7 +14,7 @@ def grid_size(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pattern", help="Open a pattern PNG (overrides grid dimensions)")
+    parser.add_argument("--pattern", help="Open a design JSON or pattern PNG (overrides grid dimensions)")
     parser.add_argument("--width", type=grid_size, default=50, help="Columns (default: 50)")
     parser.add_argument("--height", type=grid_size, default=50, help="Rows (default: 50)")
     parser.add_argument("--stitch-ratio", type=float, default=1.0,

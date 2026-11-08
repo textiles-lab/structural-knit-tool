@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from ..line.line_selection import LineSelection
 from ..tool.tool_type import ToolType
+from ..selection.cell_rectangle import CellRectangle
 
 
 @dataclass
@@ -14,3 +15,6 @@ class LayerEditState:
     height: int = 1
     # Each layer remembers its own group; switching layers doesn't mix selections.
     selection: LineSelection = field(default_factory=LineSelection)
+    guide_selection: LineSelection = field(default_factory=LineSelection)
+    guides_visible: bool = True
+    rectangle: CellRectangle | None = None

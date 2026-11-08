@@ -6,4 +6,6 @@ TOOLS = [
     ("Brush", ToolType.BRUSH, "\U0001F58C"),
     ("Line", ToolType.LINE, "\U0001FBB0"),
     ("Bucket", ToolType.BUCKET, "\U0001FAA3"),
+    ("Guide", ToolType.GUIDE, "Guide"),
+    ("Select", ToolType.SELECT, "Select"),
 ]
