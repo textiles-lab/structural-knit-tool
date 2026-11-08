@@ -568,7 +568,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self._section_placement = None
         self._rectangle_drag = None
         # Clicking an existing selection without moving it is only a selection action.
-        if placement.source is not None and placement.origin == placement.source.origin:
+        if placement.source is not None and placement.origin == placement.source.origin and not placement.angle % 360:
             self._refresh_image()
             self.update()
             self.section_changed.emit()
@@ -599,7 +599,22 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def _begin_rectangle(self, position, force_new=False):
         cell = self.cell_at(position)
-        if self._section_placement is not None:
+        handle = self._rotation_handle()
+        if handle is not None and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3:
+            if self._section_placement is None:
+                rectangle = self.section_rectangle
+                self._section_placement = SectionPlacement(
+                    self.state.capture_section(self.active_layer, rectangle), rectangle.origin, source=rectangle,
+                )
+            placement = self._section_placement
+            center = placement.rotation.center
+            point = self.grid_position(position)
+            self._rectangle_drag = RectangleGesture(
+                "rotate", cell, cell, center=center, angle=placement.angle,
+                pointer_angle=math.degrees(math.atan2(point.y() - center[1], point.x() - center[0])),
+            )
+            self.setCursor(QtCore.Qt.ClosedHandCursor)
+        elif self._section_placement is not None:
             placement = self._section_placement
             if not placement.bounds.contains(cell):
                 placement.origin = cell
@@ -616,16 +631,22 @@ class PatternCanvas(QtWidgets.QWidget):
         self.update()
         self.section_changed.emit()
 
-    def _update_rectangle(self, position):
+    def _update_rectangle(self, position, modifiers=QtCore.Qt.NoModifier):
         gesture = self._rectangle_drag
         gesture.current = self.cell_at(position)
         if gesture.mode in ("move", "place"):
             self._section_placement.origin = gesture.moved_origin
             self._refresh_image()
+        elif gesture.mode == "rotate":
+            point = self.grid_position(position)
+            self._section_placement.angle = gesture.rotated_angle(
+                (point.x(), point.y()), snap=bool(modifiers & QtCore.Qt.ShiftModifier),
+            )
+            self._refresh_image()
         self.update()
 
-    def _finish_rectangle(self, position):
-        self._update_rectangle(position)
+    def _finish_rectangle(self, position, modifiers=QtCore.Qt.NoModifier):
+        self._update_rectangle(position, modifiers)
         gesture = self._rectangle_drag
         self._rectangle_drag = None
         if gesture.mode == "select":
@@ -638,8 +659,9 @@ class PatternCanvas(QtWidgets.QWidget):
             for index in indices:
                 self._edit.selection.add(index)
             self.line_selection_changed.emit()
-        elif gesture.mode == "move":
+        elif gesture.mode == "move" or (gesture.mode == "rotate" and self._section_placement.source is not None):
             self.apply_section()
+        self.setCursor(QtCore.Qt.CrossCursor)
         self._refresh_image()
         self.update()
         self.section_changed.emit()
@@ -652,6 +674,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self._last_cell = None
         self._line_gesture = None
         self._rectangle_drag = None
+        self.setCursor(QtCore.Qt.CrossCursor)
         if not keep_placement or (self._section_placement is not None and self._section_placement.source is not None):
             self._section_placement = None
         self._refresh_image()
@@ -894,12 +917,16 @@ class PatternCanvas(QtWidgets.QWidget):
             self.pan_by(position - self._pan_position)
             self._pan_position = position
         elif self._rectangle_drag is not None and event.buttons() & (QtCore.Qt.LeftButton | QtCore.Qt.RightButton):
-            self._update_rectangle(position)
+            self._update_rectangle(position, event.modifiers())
         elif event.buttons() & QtCore.Qt.LeftButton:
             if self._line_gesture is not None:
                 self._update_line_preview(position)
             elif self._painting:
                 self.paint_to(position)
+        elif self.selected_tool == ToolType.SELECT:
+            handle = self._rotation_handle()
+            hovering = handle is not None and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3
+            self.setCursor(QtCore.Qt.OpenHandCursor if hovering else QtCore.Qt.CrossCursor)
         self.update_mouse_position(position)
         event.accept()
 
@@ -910,7 +937,7 @@ class PatternCanvas(QtWidgets.QWidget):
             self.setCursor(QtCore.Qt.CrossCursor)
         elif event.button() == QtCore.Qt.LeftButton:
             if self._rectangle_drag is not None:
-                self._finish_rectangle(event_position(event))
+                self._finish_rectangle(event_position(event), event.modifiers())
             elif self._line_gesture is not None:
                 self._finish_line(event_position(event))
             elif self._painting:
@@ -919,7 +946,7 @@ class PatternCanvas(QtWidgets.QWidget):
             self._last_cell = None
             self._finish_edit()
         elif event.button() == QtCore.Qt.RightButton and self._rectangle_drag is not None:
-            self._finish_rectangle(event_position(event))
+            self._finish_rectangle(event_position(event), event.modifiers())
         event.accept()
 
     def keyPressEvent(self, event):
@@ -1028,27 +1055,62 @@ class PatternCanvas(QtWidgets.QWidget):
             self._draw_line_overlays(painter, rect, guides=True)
         self._draw_rectangle_overlay(painter)
 
+    def _section_outline(self):
+        if self.selected_tool != ToolType.SELECT:
+            return None
+        if self._section_placement is not None:
+            corners = self._section_placement.rotation.corners
+        elif self.section_rectangle is not None:
+            rect = self.section_rectangle
+            corners = ((rect.left, rect.top), (rect.right, rect.top),
+                       (rect.right, rect.bottom), (rect.left, rect.bottom))
+        else:
+            return None
+        return QtGui.QPolygonF([self.origin + QtCore.QPointF(x * self.cell_width, y * self.cell_height)
+                               for x, y in corners])
+
+    def _rotation_handle(self):
+        polygon = self._section_outline()
+        if polygon is None:
+            return None
+        top = (polygon[0] + polygon[1]) / 2
+        center = polygon.boundingRect().center()
+        outward = top - center
+        knob = top + outward * (24 / math.hypot(outward.x(), outward.y()))
+        return top, knob
+
     def _draw_rectangle_overlay(self, painter):
         rectangle = None
+        polygon = None
+        show_handle = False
         if self._rectangle_drag is not None and self._rectangle_drag.mode in ("select", "lines"):
             rectangle = self._rectangle_drag.rectangle
             if self._rectangle_drag.mode == "select":
                 rectangle = rectangle.clipped(self.grid_width, self.grid_height)
         elif self.selected_tool == ToolType.SELECT:
-            rectangle = self._section_placement.bounds if self._section_placement is not None else self.section_rectangle
-        if rectangle is None:
+            polygon = self._section_outline()
+            show_handle = polygon is not None
+        if rectangle is None and polygon is None:
             return
-        rect = QtCore.QRectF(
-            self.origin.x() + rectangle.left * self.cell_width,
-            self.origin.y() + rectangle.top * self.cell_height,
-            rectangle.width * self.cell_width, rectangle.height * self.cell_height,
-        )
+        if polygon is None:
+            polygon = QtGui.QPolygonF(QtCore.QRectF(
+                self.origin.x() + rectangle.left * self.cell_width,
+                self.origin.y() + rectangle.top * self.cell_height,
+                rectangle.width * self.cell_width, rectangle.height * self.cell_height,
+            ))
         painter.save()
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.setPen(QtGui.QPen(QtGui.QColor("white"), 3))
-        painter.drawRect(rect)
+        painter.drawPolygon(polygon)
         painter.setPen(QtGui.QPen(QtGui.QColor("#0078d4"), 1, QtCore.Qt.DashLine))
-        painter.drawRect(rect)
+        painter.drawPolygon(polygon)
+        if show_handle:
+            top, knob = self._rotation_handle()
+            painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#0078d4"), 1))
+            painter.drawLine(top, knob)
+            painter.setBrush(QtGui.QColor("white"))
+            painter.drawEllipse(knob, LINE_HANDLE_RADIUS, LINE_HANDLE_RADIUS)
         painter.restore()
 
     def _draw_line_overlays(self, painter, rect, *, guides=False):

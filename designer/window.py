@@ -143,6 +143,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
                 "Delete removes selected guides. Guides belong to this layer and never affect output."
                 if value == ToolType.GUIDE else
                 "Select: drag a rectangle; drag inside it to move its pixels and enclosed lines.\n"
+                "Drag the knob above the selection to rotate; Shift snaps rotation to 15 degrees.\n"
                 "Ctrl+C copies, Ctrl+V previews a paste, Delete erases. Shift-drag starts a new selection.\n"
                 "Drag a paste or stamp preview, then Apply / Enter to commit; Escape cancels."
                 if value == ToolType.SELECT else name
