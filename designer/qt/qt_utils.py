@@ -35,3 +35,26 @@ def add_button(layout, label, callback):
     button.clicked.connect(callback)
     layout.addWidget(button)
     return button
+
+
+def collapsible_section(layout, title, *, expanded=False):
+    toggle = QtWidgets.QToolButton()
+    toggle.setText(title)
+    toggle.setCheckable(True)
+    toggle.setChecked(expanded)
+    toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+    toggle.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+    layout.addWidget(toggle)
+
+    section = QtWidgets.QWidget()
+    controls = QtWidgets.QVBoxLayout(section)
+    controls.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(section)
+
+    def set_expanded(value):
+        section.setVisible(value)
+        toggle.setArrowType(QtCore.Qt.DownArrow if value else QtCore.Qt.RightArrow)
+
+    toggle.toggled.connect(set_expanded)
+    set_expanded(expanded)
+    return controls

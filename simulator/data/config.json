@@ -21,16 +21,16 @@
     "interlock_bend_stiff": 2.0
   },
   "simulation": {
-    "steps_per_frame": 1,
+    "steps_per_frame": 10,
     "frame_interval_ms": 50,
     "warm_up": true
   },
   "interaction": {
-    "nudge_radius": 5.0,
-    "nudge_amount": 1.0,
-    "drag_patch_cells": 2,
-    "drag_strength": 1.0,
-    "drag_response_steps": 4,
+    "nudge_radius": 10.0,
+    "nudge_amount": 8.0,
+    "drag_patch_cells": 5,
+    "drag_strength": 0.5,
+    "drag_response_steps": 1,
     "camera_rotate_sensitivity": 0.35
   }
 }

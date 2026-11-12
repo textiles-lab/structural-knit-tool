@@ -428,6 +428,17 @@ class PatternCanvas(QtWidgets.QWidget):
         self.dimensions_changed.emit()
         self._changed()
 
+    def resize_to_selection(self):
+        rectangle = self.section_rectangle
+        if self.selected_tool != ToolType.SELECT or rectangle is None or self._section_placement is not None:
+            return
+        self.cancel_gesture()
+        self._begin_edit()
+        self.state.crop_to_rectangle(rectangle)
+        self._finish_edit()
+        self._section_clipboard = SectionClipboard()
+        self.set_design(self.state, reset_history=False)
+
     def clear_active_layer(self):
         # Drop the preview first so releasing a drag can't recreate a cleared line.
         self.cancel_gesture()
@@ -480,6 +491,18 @@ class PatternCanvas(QtWidgets.QWidget):
             self._changed()
             self.line_selection_changed.emit()
         self._finish_edit()
+
+    def send_selected_lines_to_back(self):
+        if self.selected_tool != ToolType.LINE or not self.selected_lines:
+            return
+        self.cancel_gesture()
+        self._begin_edit()
+        self._line_selection.indices[:] = self.state.send_lines_to_back(
+            self.active_layer, self._line_selection.indices,
+        )
+        self._finish_edit()
+        self._changed()
+        self.line_selection_changed.emit()
 
     def copy_selected_lines(self):
         if self.selected_lines:
@@ -1131,21 +1154,24 @@ class PatternCanvas(QtWidgets.QWidget):
             line = lines[index]
             is_selected = index in selected
             if guides:
-                color = QtGui.QColor("#ffbf47" if is_selected else "#007f9e")
+                color = QtGui.QColor("#ffbf47")
             elif self.active_layer == "pattern":
                 color = QtGui.QColor(*STITCH_COLORS[line.value])
             elif self.active_layer == "shape":
                 color = QtGui.QColor("black" if line.value else "white")
             else:
                 color = QtGui.QColor(*line.value) if line.value[3] else QtGui.QColor("#555555")
-            color.setAlpha(255)
+            color.setAlpha(110 if guides and not is_selected else 255)
             start, end = self._cell_center(line.start), self._cell_center(line.end)
             width = LINE_SELECTED_OVERLAY_WIDTH if is_selected else LINE_OVERLAY_WIDTH
+            if guides:
+                width += 2
             brightness = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
             halo = QtGui.QColor("white" if brightness < 128 else "black")
+            halo.setAlpha(color.alpha())
             painter.setPen(QtGui.QPen(halo, width + LINE_OVERLAY_HALO_WIDTH))
             painter.drawLine(start, end)
-            painter.setPen(QtGui.QPen(color, width, QtCore.Qt.DashLine))
+            painter.setPen(QtGui.QPen(color, width))
             painter.drawLine(start, end)
             # Group dragging moves whole lines. Handles return when only one is selected.
             if is_selected and len(selected) == 1:

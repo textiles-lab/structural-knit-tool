@@ -37,25 +37,35 @@ class MeshProps:
             "Import an image with matching source dimensions."
         )
 
-    def map_colorwork_to_faces(self, colorwork_rgb):
-        colorwork_rgb = np.asarray(colorwork_rgb, dtype=np.uint8)
-        if not self.colorwork_matches_source(colorwork_rgb):
-            raise ValueError(self.colorwork_mismatch_message(colorwork_rgb))
+    def map_colorwork_to_faces(self, colorwork, base_colors=None):
+        colorwork = np.asarray(colorwork, dtype=np.uint8)
+        if not self.colorwork_matches_source(colorwork):
+            raise ValueError(self.colorwork_mismatch_message(colorwork))
 
         row0, col0, row1, col1 = self.active_bounds
-        cropped_rgb = colorwork_rgb[row0:row1, col0:col1]
-        face_colors = []
-        for coords in self.face_cell_coords:
+        cropped_colors = colorwork[row0:row1, col0:col1]
+        face_colors = (
+            np.full((len(self.face_stitches), 3), 136, dtype=float)
+            if base_colors is None else np.array(base_colors, dtype=float, copy=True)
+        )
+        for index, coords in enumerate(self.face_cell_coords):
             valid = coords[:, 0] >= 0
             if not np.any(valid):
-                face_colors.append([136, 136, 136])
                 continue
 
             cell_coords = coords[valid]
-            colors = cropped_rgb[cell_coords[:, 0], cell_coords[:, 1]].astype(np.float32)
-            face_colors.append(np.rint(np.mean(colors, axis=0)).astype(np.uint8))
+            colors = cropped_colors[cell_coords[:, 0], cell_coords[:, 1]].astype(float)
+            if colors.shape[1] == 4:
+                # Average premultiplied colors so transparent RGB never bleeds into a face.
+                alpha = colors[:, 3:4] / 255
+                face_colors[index] = (
+                    np.mean(colors[:, :3] * alpha, axis=0)
+                    + face_colors[index] * (1 - np.mean(alpha))
+                )
+            else:
+                face_colors[index] = np.mean(colors, axis=0)
 
-        return np.asarray(face_colors, dtype=np.uint8)
+        return np.rint(face_colors).astype(np.uint8)
 
 
 @dataclass(frozen=True)

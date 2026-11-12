@@ -8,7 +8,7 @@ from .layer.layer_data import LayerData
 from .layer.raster import flood_fill, new_layer_buffer, paint_segment
 from .line.constants import LINE_STITCH_VALUES
 from .pattern.pattern_value import PatternValue
-from .selection.section_data import SectionData, erase_section
+from .selection.section_data import SectionData, erase_section, translated_line
 
 
 class DesignerStateTracker:
@@ -104,6 +104,17 @@ class DesignerStateTracker:
             colors,
         )
 
+    def crop_to_rectangle(self, rectangle) -> None:
+        for name in LAYERS:
+            data = self.layer(name)
+            data.buffer = data.buffer[
+                rectangle.top:rectangle.bottom, rectangle.left:rectangle.right,
+            ].copy(order="C")
+            # Keep editable geometry, including lines crossing the new canvas edges.
+            data.lines[:] = [translated_line(line, -rectangle.left, -rectangle.top) for line in data.lines]
+            data.guides[:] = [translated_line(guide, -rectangle.left, -rectangle.top) for guide in data.guides]
+        self._height, self._width = rectangle.height, rectangle.width
+
     def set_pattern(self, pixels: ArrayLike) -> None:
         pattern = np.array(pixels, dtype=np.uint8, copy=True)
         height, width = pattern.shape
@@ -183,6 +194,17 @@ class DesignerStateTracker:
         for index in indices:
             del lines[index]
         return True
+
+    def send_lines_to_back(self, layer, indices):
+        lines = self.layer(layer).lines
+        selected = set(indices)
+        # Keep the selected lines' relative stacking order behind all other lines.
+        order = [index for index in range(len(lines)) if index in selected]
+        order.extend(index for index in range(len(lines)) if index not in selected)
+        lines[:] = [lines[index] for index in order]
+        positions = {old: new for new, old in enumerate(order)}
+        # Preserve click order so the same line continues to drive the controls.
+        return [positions[index] for index in indices]
 
     def composite_layer(self, layer: str, *, lines=None) -> NDArray:
         # Display/export gets a temporary raster. The editable buffer and lines stay put.

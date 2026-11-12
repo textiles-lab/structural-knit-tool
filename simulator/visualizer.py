@@ -15,8 +15,8 @@ from .mesh.pattern_io import load_pattern_image, load_shape_mask, read_colorwork
 from .nudge_drag import select_quad_patch_nodes
 from .solver import FEMSimulation
 
-# Maps white, greyscale, black to the following colors:
-STITCH_COLORS = np.array([[255, 255, 255], [245, 181, 200], [162, 43, 89]], dtype=np.uint8)
+# Knit, Interlock, and Purl stitch colors.
+STITCH_COLORS = np.array([[162, 43, 89], [245, 181, 200], [255, 255, 255]], dtype=np.uint8)
 ZERO = 1e-8
 
 # ------------------ Camera Controls ------------------------
@@ -109,9 +109,10 @@ class Visualizer:
         self.drag = None
         self.rotate_position = None
         self.mesh = pv.PolyData(np.asarray(simulation.current_nodes), simulation.faces)
+        base_colors = STITCH_COLORS[simulation.mesh_props.face_stitches]
         self.mesh.cell_data["Colors"] = (
-            simulation.mesh_props.map_colorwork_to_faces(colorwork)
-            if colorwork is not None else STITCH_COLORS[simulation.mesh_props.face_stitches]
+            simulation.mesh_props.map_colorwork_to_faces(colorwork, base_colors)
+            if colorwork is not None else base_colors
         )
         self.plotter = BackgroundPlotter(
             show=False, menu_bar=False, toolbar=False, auto_update=False,
@@ -119,9 +120,10 @@ class Visualizer:
         )
         try:
             self.plotter.set_background("white")
-            self.plotter.add_mesh(self.mesh, scalars="Colors", rgb=True,
-                                  show_edges=False, show_scalar_bar=False)
-            self.plotter.view_isometric()
+            self.mesh_actor = self.plotter.add_mesh(self.mesh, scalars="Colors", rgb=True,
+                                                   show_edges=False, show_scalar_bar=False)
+            self.plotter.view_isometric(negative=True)
+            self.plotter.camera.up = (0, 0, -1)
             self._setup_toolbar()
             self._setup_input()
             self.timer = QtCore.QTimer(self.plotter.app_window)
@@ -155,6 +157,7 @@ class Visualizer:
             self.mode_group.addAction(item)
             self.mode_actions[mode] = item
         self.mode_actions["nudge"].setChecked(True)
+        self.mesh_lines_action = action("Mesh lines", self.set_mesh_lines, checkable=True)
         self.toolbar.addSeparator()
         self.toolbar.addWidget(QtWidgets.QLabel(" Steps per Frame ", self.toolbar))
         self.steps = QtWidgets.QSpinBox(self.toolbar)
@@ -221,12 +224,17 @@ class Visualizer:
         with QtCore.QSignalBlocker(self.pause_action):
             self.pause_action.setChecked(self.paused)
 
+    def set_mesh_lines(self, visible):
+        self.mesh_actor.prop.show_edges = visible
+        self.plotter.render()
+
     def restart(self):
         self.end_interaction()
         self.simulation.restart()
         self.refresh()
 
     def set_mode(self, mode):
+        camera = self.plotter.camera.copy()
         self.end_interaction()
         self.mode = mode
         for name, action in self.mode_actions.items():
@@ -235,10 +243,12 @@ class Visualizer:
         if mode == "nudge":
             self.plotter.enable_trackball_style()
         else:
-            self.plotter.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
+            self.plotter.iren.style = vtkInteractorStyleUser()
         style = self.plotter.iren.interactor.GetInteractorStyle()
         style.SetDefaultRenderer(self.plotter.renderer)
         style.SetCurrentRenderer(self.plotter.renderer)
+        self.plotter.camera.DeepCopy(camera)
+        self.plotter.render()
 
     def nudge(self, direction):
         if self.closed or self.mode != "nudge":
