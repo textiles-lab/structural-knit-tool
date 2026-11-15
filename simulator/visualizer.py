@@ -16,8 +16,11 @@ from .nudge_drag import select_quad_patch_nodes
 from .solver import FEMSimulation
 
 # Knit, Interlock, and Purl stitch colors.
-STITCH_COLORS = np.array([[162, 43, 89], [245, 181, 200], [255, 255, 255]], dtype=np.uint8)
+STITCH_COLORS = np.array(
+    [[162, 43, 89], [245, 181, 200], [255, 255, 255]], dtype=np.uint8
+)
 ZERO = 1e-8
+
 
 # ------------------ Camera Controls ------------------------
 def _intersect_ray_with_plane(ray_origin, ray_direction, plane_point, plane_normal):
@@ -34,7 +37,9 @@ def _intersect_ray_with_plane(ray_origin, ray_direction, plane_point, plane_norm
     return ray_origin + ray_direction * distance
 
 
-def _screen_position_to_world_on_plane(plotter, mouse_position, plane_point, plane_normal):
+def _screen_position_to_world_on_plane(
+    plotter, mouse_position, plane_point, plane_normal
+):
     renderer = plotter.iren.get_poked_renderer()
     if renderer is None:
         renderer = plotter.renderer
@@ -68,6 +73,7 @@ def _display_to_world(renderer, x, y, z):
         return world_point[:3] / world_point[3]
     return world_point[:3]
 
+
 # ------------------ Load and render simulation ------------------------
 def load_simulation(input_path, shape_path=None, pattern_path=None, config_path=None):
     """Validate images and construct a simulation before opening any windows."""
@@ -81,15 +87,23 @@ def load_simulation(input_path, shape_path=None, pattern_path=None, config_path=
     bend = copy_bend_parameters(config["physics"])
     mesh = build_mesh(stitches, shape_mask=shape, bend_parameters=bend)
     simulation = FEMSimulation(
-        mesh.nodes, mesh.faces, stitches, mesh.physics,
-        mesh_props=mesh.props, shape_mask=shape, bend_parameters=bend, config=config,
+        mesh.nodes,
+        mesh.faces,
+        stitches,
+        mesh.physics,
+        mesh_props=mesh.props,
+        shape_mask=shape,
+        bend_parameters=bend,
+        config=config,
     )
     return simulation, colors
 
 
 def run(input_path, shape_path=None, pattern_path=None, config_path=None):
     """Load an input image and run the viewer until its window closes."""
-    simulation, colors = load_simulation(input_path, shape_path, pattern_path, config_path)
+    simulation, colors = load_simulation(
+        input_path, shape_path, pattern_path, config_path
+    )
     viewer = Visualizer(simulation, colors)
     try:
         viewer.show()
@@ -112,16 +126,25 @@ class Visualizer:
         base_colors = STITCH_COLORS[simulation.mesh_props.face_stitches]
         self.mesh.cell_data["Colors"] = (
             simulation.mesh_props.map_colorwork_to_faces(colorwork, base_colors)
-            if colorwork is not None else base_colors
+            if colorwork is not None
+            else base_colors
         )
         self.plotter = BackgroundPlotter(
-            show=False, menu_bar=False, toolbar=False, auto_update=False,
+            show=False,
+            menu_bar=False,
+            toolbar=False,
+            auto_update=False,
             title="Structural Knit Simulator",
         )
         try:
             self.plotter.set_background("white")
-            self.mesh_actor = self.plotter.add_mesh(self.mesh, scalars="Colors", rgb=True,
-                                                   show_edges=False, show_scalar_bar=False)
+            self.mesh_actor = self.plotter.add_mesh(
+                self.mesh,
+                scalars="Colors",
+                rgb=True,
+                show_edges=False,
+                show_scalar_bar=False,
+            )
             self.plotter.view_isometric(negative=True)
             self.plotter.camera.up = (0, 0, -1)
             self._setup_toolbar()
@@ -152,12 +175,17 @@ class Visualizer:
         self.mode_group = QtGui.QActionGroup(self.toolbar)
         self.mode_actions = {}
         for mode in ("nudge", "drag"):
-            item = action(mode.title(), lambda checked, mode=mode: self.set_mode(mode) if checked else None,
-                          checkable=True)
+            item = action(
+                mode.title(),
+                lambda checked, mode=mode: self.set_mode(mode) if checked else None,
+                checkable=True,
+            )
             self.mode_group.addAction(item)
             self.mode_actions[mode] = item
         self.mode_actions["nudge"].setChecked(True)
-        self.mesh_lines_action = action("Mesh lines", self.set_mesh_lines, checkable=True)
+        self.mesh_lines_action = action(
+            "Mesh lines", self.set_mesh_lines, checkable=True
+        )
         self.toolbar.addSeparator()
         self.toolbar.addWidget(QtWidgets.QLabel(" Steps per Frame ", self.toolbar))
         self.steps = QtWidgets.QSpinBox(self.toolbar)
@@ -170,8 +198,10 @@ class Visualizer:
         self.plotter.track_click_position(lambda _: self.nudge(1.0), side="left")
         self.plotter.track_click_position(lambda _: self.nudge(-1.0), side="right")
         for key, callback in (
-            ("space", self.pause_action.trigger), ("r", self.restart_action.trigger),
-            ("n", self.mode_actions["nudge"].trigger), ("d", self.mode_actions["drag"].trigger),
+            ("space", self.pause_action.trigger),
+            ("r", self.restart_action.trigger),
+            ("n", self.mode_actions["nudge"].trigger),
+            ("d", self.mode_actions["drag"].trigger),
         ):
             self.plotter.add_key_event(key, lambda callback=callback: callback())
         for event, callback in (
@@ -194,11 +224,15 @@ class Visualizer:
             window.statusBar().showMessage("Warming up JAX…")
             self.toolbar.setEnabled(False)
             try:
-                QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+                QtWidgets.QApplication.processEvents(
+                    QtCore.QEventLoop.ExcludeUserInputEvents
+                )
                 self.simulation.warm_up()
             finally:
                 self.toolbar.setEnabled(True)
-        window.statusBar().showMessage("Nudge: left/right click; Drag: left drag fabric, right drag camera ; Space: pause ; R: restart")
+        window.statusBar().showMessage(
+            "Nudge: left/right click; Drag: left drag fabric, right drag camera ; Space: pause ; R: restart"
+        )
         self.timer.start()
         if start_event_loop:
             self.plotter.app.exec_()
@@ -277,7 +311,10 @@ class Visualizer:
             return
         nodes = np.asarray(self.simulation.current_nodes)
         indices = select_quad_patch_nodes(
-            nodes, self.simulation.physics.elements, point, self.simulation.mesh_props.cell_grid,
+            nodes,
+            self.simulation.physics.elements,
+            point,
+            self.simulation.mesh_props.cell_grid,
             self.settings["drag_patch_cells"],
         )
         if indices.size == 0:
@@ -288,8 +325,9 @@ class Visualizer:
         mouse = self.mouse_position()
         cursor = _screen_position_to_world_on_plane(self.plotter, mouse, plane, normal)
         if cursor is not None:
-            self.drag = SimpleNamespace(anchors=anchors, plane=plane, normal=normal,
-                                        cursor=cursor, mouse=mouse)
+            self.drag = SimpleNamespace(
+                anchors=anchors, plane=plane, normal=normal, cursor=cursor, mouse=mouse
+            )
             self.simulation.begin_drag_constraint(indices, anchors)
 
     def start_rotation(self, *_):
@@ -321,7 +359,9 @@ class Visualizer:
                 return
             if mouse == self.drag.mouse:
                 return
-            cursor = _screen_position_to_world_on_plane(self.plotter, mouse, self.drag.plane, self.drag.normal)
+            cursor = _screen_position_to_world_on_plane(
+                self.plotter, mouse, self.drag.plane, self.drag.normal
+            )
             if cursor is None:
                 return
             delta = (cursor - self.drag.cursor) * self.settings["drag_strength"]

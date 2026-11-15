@@ -1,11 +1,15 @@
 # Button metadata uses the same IDs as the editing state.
 
+from pathlib import Path
+
 from .tool_type import ToolType
 
+_ICONS_DIR = Path(__file__).resolve().parent / "icons"
+
 TOOLS = [
-    ("Brush", ToolType.BRUSH, "\U0001F58C"),
-    ("Line", ToolType.LINE, "\U0001FBB0"),
-    ("Bucket", ToolType.BUCKET, "\U0001FAA3"),
-    ("Guide", ToolType.GUIDE, "\U0001F4CF"),
-    ("Select", ToolType.SELECT, "\U0001F532"),
+    ("Brush", ToolType.BRUSH, _ICONS_DIR / "brush.png"),
+    ("Line", ToolType.LINE, _ICONS_DIR / "pen.png"),
+    ("Bucket", ToolType.BUCKET, _ICONS_DIR / "bucket.png"),
+    ("Guide", ToolType.GUIDE, _ICONS_DIR / "guide.png"),
+    ("Select", ToolType.SELECT, _ICONS_DIR / "select.png"),
 ]

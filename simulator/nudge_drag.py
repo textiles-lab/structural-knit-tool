@@ -18,6 +18,7 @@ def apply_nudge_force(current_nodes, picked_point, direction, radius, amount):
 def apply_dirichlet_constraints(current_nodes, node_indices, target_positions):
     return current_nodes.at[node_indices].set(target_positions)
 
+
 # We need a special stepping function to account for extra forces + dichirilet condition.
 @jit
 def step_with_dirichlet(
@@ -29,7 +30,8 @@ def step_with_dirichlet(
     target_positions,
 ):
     constrained_nodes = apply_dirichlet_constraints(
-        current_nodes, node_indices, target_positions)
+        current_nodes, node_indices, target_positions
+    )
     free_node_mask = jnp.ones((current_nodes.shape[0],), dtype=bool)
     free_node_mask = free_node_mask.at[node_indices].set(False)[:, None]
     next_nodes = step_with_free_node_mask(
@@ -61,7 +63,9 @@ def select_quad_patch_nodes(
     closest_element_index = int(np.argmin(np.linalg.norm(centroids - picked, axis=1)))
     matches = np.argwhere(cell_grid == closest_element_index)
     if matches.size == 0:
-        return np.unique(element_nodes[closest_element_index].reshape(-1)).astype(np.int32)
+        return np.unique(element_nodes[closest_element_index].reshape(-1)).astype(
+            np.int32
+        )
     cell_row, cell_col = matches[0]
 
     stitch_rows, stitch_cols = cell_grid.shape

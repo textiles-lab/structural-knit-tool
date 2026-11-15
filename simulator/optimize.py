@@ -31,11 +31,13 @@ LINE_SEARCH_STEPS = None
 FALLBACK_STEP_FRACTION = None
 _ACTIVE_SOLVER_SETTINGS = None
 
+
 @jit
-def _masked_hessian_vector_product(curr_flat, v, dof_mask, rest_nodes, physics, k_values):
-    free_v = jnp.where(dof_mask, v, 0.0) # Dichirilet nodes.
-    hessian_v = get_physics_kernels(
-        curr_flat, free_v, rest_nodes, physics, k_values)[1]
+def _masked_hessian_vector_product(
+    curr_flat, v, dof_mask, rest_nodes, physics, k_values
+):
+    free_v = jnp.where(dof_mask, v, 0.0)  # Dichirilet nodes.
+    hessian_v = get_physics_kernels(curr_flat, free_v, rest_nodes, physics, k_values)[1]
     damped_hessian_v = hessian_v + free_v * CG_DAMPING
     return jnp.where(dof_mask, damped_hessian_v, v)
 
@@ -48,37 +50,40 @@ def step_with_free_node_mask(
     k_values,
     free_node_mask,
 ):
-    #Advance free nodes using damped CG, backtracking, and the fallback step.
+    # Advance free nodes using damped CG, backtracking, and the fallback step.
     curr_flat = current_nodes.flatten()
     dof_mask = jnp.broadcast_to(free_node_mask, current_nodes.shape).flatten()
-    g, _ = get_physics_kernels(curr_flat, jnp.zeros_like(
-        curr_flat), rest_nodes, physics, k_values)
+    g, _ = get_physics_kernels(
+        curr_flat, jnp.zeros_like(curr_flat), rest_nodes, physics, k_values
+    )
     g = jnp.where(dof_mask, g, 0.0)
 
     delta_x_flat, _ = jax.scipy.sparse.linalg.cg(
         lambda v: _masked_hessian_vector_product(
-            curr_flat, v, dof_mask, rest_nodes, physics, k_values),
-        -g, tol=CG_TOLERANCE, maxiter=CG_MAX_ITERATIONS)
+            curr_flat, v, dof_mask, rest_nodes, physics, k_values
+        ),
+        -g,
+        tol=CG_TOLERANCE,
+        maxiter=CG_MAX_ITERATIONS,
+    )
     delta_x_flat = jnp.where(dof_mask, delta_x_flat, 0.0)
 
     delta_x = delta_x_flat.reshape(-1, 3)
     step_magnitudes = jnp.sqrt(jnp.sum(delta_x**2, axis=1, keepdims=True) + 1e-8)
-    delta_x *= jnp.where(step_magnitudes > MAX_NODE_STEP,
-                         MAX_NODE_STEP / step_magnitudes, 1.0)
+    delta_x *= jnp.where(
+        step_magnitudes > MAX_NODE_STEP, MAX_NODE_STEP / step_magnitudes, 1.0
+    )
 
-    curr_energy = potential_energy(
-        current_nodes, rest_nodes, physics, k_values)
+    curr_energy = potential_energy(current_nodes, rest_nodes, physics, k_values)
     init_nodes = current_nodes + delta_x
-    init_energy = potential_energy(
-        init_nodes, rest_nodes, physics, k_values)
+    init_energy = potential_energy(init_nodes, rest_nodes, physics, k_values)
 
     def scan_fn(carry, _):
         alpha, best_nodes, best_energy = carry
 
         new_alpha = alpha * 0.5
         new_nodes = current_nodes + new_alpha * delta_x
-        new_energy = potential_energy(
-            new_nodes, rest_nodes, physics, k_values)
+        new_energy = potential_energy(new_nodes, rest_nodes, physics, k_values)
 
         needs_update = best_energy > curr_energy
 
@@ -89,7 +94,8 @@ def step_with_free_node_mask(
         return (next_alpha, next_nodes, next_energy), None
 
     final_val, _ = jax.lax.scan(
-        scan_fn, (1.0, init_nodes, init_energy), jnp.arange(LINE_SEARCH_STEPS))
+        scan_fn, (1.0, init_nodes, init_energy), jnp.arange(LINE_SEARCH_STEPS)
+    )
 
     fallback_used = final_val[2] > curr_energy
     next_nodes = jnp.where(

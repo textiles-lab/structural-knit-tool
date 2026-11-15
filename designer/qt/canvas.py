@@ -1,9 +1,9 @@
-# Canvas helpers/associated UI code. this file mostly includes QT-facing logic 
+# Canvas helpers/associated UI code. this file mostly includes QT-facing logic
 # handling drawing widgets and updating UI states described in /components/
 #
 # NOTE: A  significant portion of this code (canvas.py) was written prior to our lab's statement on AI,
 # and thus it retains artefacts partially written by an LLM (Codex), we manually
-# verified and read through the code for correctness. 
+# verified and read through the code for correctness.
 #
 #
 # Please see our lab statement here: https://textiles.cs.cmu.edu/ai/
@@ -17,9 +17,14 @@ from ..components.layer.layer_data import LayerData
 from ..components.layer.layer_edit_state import LayerEditState
 from ..components.edit_history import EditHistory
 from ..components.line.constants import (
-    LINE_HANDLE_RADIUS, LINE_HIT_TOLERANCE, LINE_MODE_RASTER_ALPHA,
-    LINE_OVERLAY_HALO_WIDTH, LINE_OVERLAY_WIDTH, LINE_SELECTED_OVERLAY_WIDTH,
-    LINE_STITCHES, LINE_STITCH_VALUES,
+    LINE_HANDLE_RADIUS,
+    LINE_HIT_TOLERANCE,
+    LINE_MODE_RASTER_ALPHA,
+    LINE_OVERLAY_HALO_WIDTH,
+    LINE_OVERLAY_WIDTH,
+    LINE_SELECTED_OVERLAY_WIDTH,
+    LINE_STITCHES,
+    LINE_STITCH_VALUES,
 )
 from ..components.line.line_clipboard import LineClipboard
 from ..components.line.line_geometry import LineGeometry
@@ -35,7 +40,9 @@ from ..components.selection.section_placement import SectionPlacement
 from ..components.designer_state import DesignerStateTracker
 from .qt_utils import event_position, rgba_image
 from ..components.utils import (
-    point_distance, point_segment_distance, shape_boundary_segments,
+    point_distance,
+    point_segment_distance,
+    shape_boundary_segments,
     stroke_spans,
 )
 
@@ -116,15 +123,27 @@ class PatternCanvas(QtWidgets.QWidget):
 
     @property
     def _line_selection(self):
-        return self._edit.guide_selection if self.selected_tool == ToolType.GUIDE else self._edit.selection
+        return (
+            self._edit.guide_selection
+            if self.selected_tool == ToolType.GUIDE
+            else self._edit.selection
+        )
 
     @property
     def _editable_lines(self):
-        return self.active_layer_data.guides if self.selected_tool == ToolType.GUIDE else self.active_layer_data.lines
+        return (
+            self.active_layer_data.guides
+            if self.selected_tool == ToolType.GUIDE
+            else self.active_layer_data.lines
+        )
 
     @property
     def _clipboard(self):
-        return self._guide_clipboard if self.selected_tool == ToolType.GUIDE else self._line_clipboard
+        return (
+            self._guide_clipboard
+            if self.selected_tool == ToolType.GUIDE
+            else self._line_clipboard
+        )
 
     @property
     def guides_visible(self):
@@ -204,7 +223,11 @@ class PatternCanvas(QtWidgets.QWidget):
         if value != self.selected_tool:
             self.cancel_gesture()
             self._edit.tool = ToolType(value)
-            if self.active_layer == "pattern" and value != ToolType.LINE and self.stitch in LINE_STITCH_VALUES:
+            if (
+                self.active_layer == "pattern"
+                and value != ToolType.LINE
+                and self.stitch in LINE_STITCH_VALUES
+            ):
                 self.stitch = PatternValue.INTERLOCK
             self.line_selection_changed.emit()
             self.update()
@@ -227,13 +250,20 @@ class PatternCanvas(QtWidgets.QWidget):
 
     @property
     def selected_line(self):
-        return self._selected_line() if self.selected_tool in (ToolType.LINE, ToolType.GUIDE) else None
+        return (
+            self._selected_line()
+            if self.selected_tool in (ToolType.LINE, ToolType.GUIDE)
+            else None
+        )
 
     @property
     def selected_lines(self):
         if self.selected_tool not in (ToolType.LINE, ToolType.GUIDE):
             return []
-        return [self._editable_lines[index] for index in sorted(self._line_selection.indices)]
+        return [
+            self._editable_lines[index]
+            for index in sorted(self._line_selection.indices)
+        ]
 
     def _update_selected_lines(self, **changes):
         # The primary line fills the controls; changing a control edits the whole group.
@@ -254,7 +284,11 @@ class PatternCanvas(QtWidgets.QWidget):
         self.set_drawing_value(value)
 
     def set_drawing_value(self, value):
-        if self.active_layer == "pattern" and self.selected_tool != ToolType.LINE and value in LINE_STITCH_VALUES:
+        if (
+            self.active_layer == "pattern"
+            and self.selected_tool != ToolType.LINE
+            and value in LINE_STITCH_VALUES
+        ):
             raise ValueError("Fold values are available only in Line mode.")
         self.cancel_gesture()
         self._edit.value = value
@@ -266,7 +300,8 @@ class PatternCanvas(QtWidgets.QWidget):
         self.state.set_stitch_size(width, height)
         self._edit.width, self._edit.height = self.stitch_width, self.stitch_height
         self._update_selected_lines(
-            width=self.stitch_width, height=self.stitch_height,
+            width=self.stitch_width,
+            height=self.stitch_height,
         )
 
     @property
@@ -288,8 +323,14 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def _display_lines(self, *, guides=False):
         # Swap a preview into a temporary list; don't edit the committed layer list.
-        lines = list(self.active_layer_data.guides if guides else self.active_layer_data.lines)
-        gesture = self._line_gesture if guides == (self.selected_tool == ToolType.GUIDE) else None
+        lines = list(
+            self.active_layer_data.guides if guides else self.active_layer_data.lines
+        )
+        gesture = (
+            self._line_gesture
+            if guides == (self.selected_tool == ToolType.GUIDE)
+            else None
+        )
         if isinstance(gesture, LineGroupGesture):
             for index, preview in gesture.previews.items():
                 lines[index] = preview
@@ -306,23 +347,37 @@ class PatternCanvas(QtWidgets.QWidget):
         preview = None
         if self._section_placement is not None:
             self._preview_layer = LayerData(
-                self.active_layer_data.active_buffer(self.grid_height, self.grid_width).copy(),
+                self.active_layer_data.active_buffer(
+                    self.grid_height, self.grid_width
+                ).copy(),
                 list(self.active_layer_data.lines),
             )
             self._section_placement.apply(
-                self._preview_layer, self.grid_width, self.grid_height,
+                self._preview_layer,
+                self.grid_width,
+                self.grid_height,
                 LAYER_DEFAULT_VALUES[self.active_layer],
             )
             preview = self._preview_layer.composite(
-                self.grid_height, self.grid_width, convert_folds=self.active_layer == "pattern",
+                self.grid_height,
+                self.grid_width,
+                convert_folds=self.active_layer == "pattern",
             )
             lines = self._preview_layer.lines
-        pattern = preview if preview is not None and self.active_layer == "pattern" else self.state.composite_pattern(
-            lines=lines if self.active_layer == "pattern" else None,
+        pattern = (
+            preview
+            if preview is not None and self.active_layer == "pattern"
+            else self.state.composite_pattern(
+                lines=lines if self.active_layer == "pattern" else None,
+            )
         )
         gray = GRAYSCALE[pattern]
-        shape = preview if preview is not None and self.active_layer == "shape" else self.state.composite_shape(
-            lines=lines if self.active_layer == "shape" else None,
+        shape = (
+            preview
+            if preview is not None and self.active_layer == "shape"
+            else self.state.composite_shape(
+                lines=lines if self.active_layer == "shape" else None,
+            )
         )
         rgba = np.empty((*gray.shape, 4), dtype=np.uint8)
         rgba[..., :3] = gray[..., None]
@@ -330,22 +385,34 @@ class PatternCanvas(QtWidgets.QWidget):
         if self.active_layer == "shape":
             rgba[..., :3] = np.where(shape, 0, 255)[..., None]
         elif self.active_layer == "colors":
-            colors = (preview if preview is not None else self.state.composite_colors(lines=lines)).astype(np.uint32)
+            colors = (
+                preview
+                if preview is not None
+                else self.state.composite_colors(lines=lines)
+            ).astype(np.uint32)
             alpha = colors[..., 3:4]
-            rgba[..., :3] = (colors[..., :3] * alpha + rgba[..., :3] * (255 - alpha) + 127) // 255
+            rgba[..., :3] = (
+                colors[..., :3] * alpha + rgba[..., :3] * (255 - alpha) + 127
+            ) // 255
         self._image = rgba_image(rgba)
         line_rgba = rgba.copy()
         if self.active_layer == "pattern":
             line_rgba[..., 3] = LINE_MODE_RASTER_ALPHA
         for line in lines:
             for row, first, last in stroke_spans(
-                line.start, line.end, self.grid_width, self.grid_height,
-                stroke_width=line.width, stroke_height=line.height,
+                line.start,
+                line.end,
+                self.grid_width,
+                self.grid_height,
+                stroke_width=line.width,
+                stroke_height=line.height,
             ):
                 # Keep the converted stitch color; only emphasize line opacity.
                 line_rgba[row, first:last, 3] = 255
         self._line_mode_image = rgba_image(line_rgba)
-        if self._shape_outline_mask is None or not np.array_equal(shape, self._shape_outline_mask):
+        if self._shape_outline_mask is None or not np.array_equal(
+            shape, self._shape_outline_mask
+        ):
             path = QtGui.QPainterPath()
             for start, end in shape_boundary_segments(shape):
                 path.moveTo(*start)
@@ -430,7 +497,11 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def resize_to_selection(self):
         rectangle = self.section_rectangle
-        if self.selected_tool != ToolType.SELECT or rectangle is None or self._section_placement is not None:
+        if (
+            self.selected_tool != ToolType.SELECT
+            or rectangle is None
+            or self._section_placement is not None
+        ):
             return
         self.cancel_gesture()
         self._begin_edit()
@@ -483,7 +554,9 @@ class PatternCanvas(QtWidgets.QWidget):
         self.cancel_gesture()
         self._begin_edit()
         if self.state.remove_lines(
-            self.active_layer, self._line_selection.indices, guides=self.selected_tool == ToolType.GUIDE,
+            self.active_layer,
+            self._line_selection.indices,
+            guides=self.selected_tool == ToolType.GUIDE,
         ):
             # Deletion shifts list indices. Clear this selection before drawing again.
             # Persistent groups/undo can introduce stable geometry IDs later.
@@ -498,7 +571,8 @@ class PatternCanvas(QtWidgets.QWidget):
         self.cancel_gesture()
         self._begin_edit()
         self._line_selection.indices[:] = self.state.send_lines_to_back(
-            self.active_layer, self._line_selection.indices,
+            self.active_layer,
+            self._line_selection.indices,
         )
         self._finish_edit()
         self._changed()
@@ -521,9 +595,13 @@ class PatternCanvas(QtWidgets.QWidget):
             self._edit.guides_visible = True
         self._line_selection.select_only(None)
         for line in lines:
-            self._line_selection.add(self.state.add_line(
-                self.active_layer, line, guides=self.selected_tool == ToolType.GUIDE,
-            ))
+            self._line_selection.add(
+                self.state.add_line(
+                    self.active_layer,
+                    line,
+                    guides=self.selected_tool == ToolType.GUIDE,
+                )
+            )
         # New copies sit above the originals and become the selection for the next drag.
         self._finish_edit()
         self._changed()
@@ -535,16 +613,23 @@ class PatternCanvas(QtWidgets.QWidget):
 
     @property
     def placing_section(self):
-        return self._section_placement is not None and self._section_placement.source is None
+        return (
+            self._section_placement is not None
+            and self._section_placement.source is None
+        )
 
     @property
     def can_paste_section(self):
-        return self._section_clipboard.layer == self.active_layer and self._section_clipboard.section is not None
+        return (
+            self._section_clipboard.layer == self.active_layer
+            and self._section_clipboard.section is not None
+        )
 
     def copy_section(self):
         if self.section_rectangle is not None and self._section_placement is None:
             self._section_clipboard.copy(
-                self.active_layer, self.state.capture_section(self.active_layer, self.section_rectangle),
+                self.active_layer,
+                self.state.capture_section(self.active_layer, self.section_rectangle),
                 self.section_rectangle.origin,
             )
             self.section_changed.emit()
@@ -554,7 +639,9 @@ class PatternCanvas(QtWidgets.QWidget):
             return
         self.cancel_gesture()
         x, y = self._section_clipboard.origin
-        self._section_placement = SectionPlacement(self._section_clipboard.section, (x + 2, y + 2))
+        self._section_placement = SectionPlacement(
+            self._section_clipboard.section, (x + 2, y + 2)
+        )
         self._refresh_image()
         self.update()
         self.section_changed.emit()
@@ -565,8 +652,10 @@ class PatternCanvas(QtWidgets.QWidget):
             return
         self.cancel_gesture()
         self._section_placement = SectionPlacement(
-            self.state.capture_section(self.active_layer, rectangle), rectangle.origin,
-            repeats=self._section_repeats, stamping=True,
+            self.state.capture_section(self.active_layer, rectangle),
+            rectangle.origin,
+            repeats=self._section_repeats,
+            stamping=True,
         )
         self._refresh_image()
         self.update()
@@ -575,7 +664,10 @@ class PatternCanvas(QtWidgets.QWidget):
     def set_section_repeats(self, x, y):
         self._section_repeats = (x, y)
         if self._section_placement is None:
-            if self.selected_tool == ToolType.SELECT and self.section_rectangle is not None:
+            if (
+                self.selected_tool == ToolType.SELECT
+                and self.section_rectangle is not None
+            ):
                 self.stamp_section()
         elif self._section_placement.source is None:
             # Repeat controls preview copies immediately; Apply still commits them.
@@ -591,7 +683,11 @@ class PatternCanvas(QtWidgets.QWidget):
         self._section_placement = None
         self._rectangle_drag = None
         # Clicking an existing selection without moving it is only a selection action.
-        if placement.source is not None and placement.origin == placement.source.origin and not placement.angle % 360:
+        if (
+            placement.source is not None
+            and placement.origin == placement.source.origin
+            and not placement.angle % 360
+        ):
             self._refresh_image()
             self.update()
             self.section_changed.emit()
@@ -599,7 +695,9 @@ class PatternCanvas(QtWidgets.QWidget):
         self._begin_edit()
         self.state.place_section(self.active_layer, placement)
         self._edit.selection.select_only(None)
-        self._edit.rectangle = placement.bounds.clipped(self.grid_width, self.grid_height)
+        self._edit.rectangle = placement.bounds.clipped(
+            self.grid_width, self.grid_height
+        )
         self._finish_edit()
         self._changed()
         self.line_selection_changed.emit()
@@ -623,31 +721,52 @@ class PatternCanvas(QtWidgets.QWidget):
     def _begin_rectangle(self, position, force_new=False):
         cell = self.cell_at(position)
         handle = self._rotation_handle()
-        if handle is not None and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3:
+        if (
+            handle is not None
+            and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3
+        ):
             if self._section_placement is None:
                 rectangle = self.section_rectangle
                 self._section_placement = SectionPlacement(
-                    self.state.capture_section(self.active_layer, rectangle), rectangle.origin, source=rectangle,
+                    self.state.capture_section(self.active_layer, rectangle),
+                    rectangle.origin,
+                    source=rectangle,
                 )
             placement = self._section_placement
             center = placement.rotation.center
             point = self.grid_position(position)
             self._rectangle_drag = RectangleGesture(
-                "rotate", cell, cell, center=center, angle=placement.angle,
-                pointer_angle=math.degrees(math.atan2(point.y() - center[1], point.x() - center[0])),
+                "rotate",
+                cell,
+                cell,
+                center=center,
+                angle=placement.angle,
+                pointer_angle=math.degrees(
+                    math.atan2(point.y() - center[1], point.x() - center[0])
+                ),
             )
             self.setCursor(QtCore.Qt.ClosedHandCursor)
         elif self._section_placement is not None:
             placement = self._section_placement
             if not placement.bounds.contains(cell):
                 placement.origin = cell
-            self._rectangle_drag = RectangleGesture("place", cell, cell, placement.origin)
-        elif self.section_rectangle is not None and self.section_rectangle.contains(cell) and not force_new:
+            self._rectangle_drag = RectangleGesture(
+                "place", cell, cell, placement.origin
+            )
+        elif (
+            self.section_rectangle is not None
+            and self.section_rectangle.contains(cell)
+            and not force_new
+        ):
             rectangle = self.section_rectangle
             self._section_placement = SectionPlacement(
-                self.state.capture_section(self.active_layer, rectangle), rectangle.origin, source=rectangle,
+                self.state.capture_section(self.active_layer, rectangle),
+                rectangle.origin,
+                source=rectangle,
             )
-            self._rectangle_drag = RectangleGesture("move", cell, cell, rectangle.origin)
+            self._rectangle_drag = RectangleGesture(
+                "move", cell, cell, rectangle.origin
+            )
         else:
             self._rectangle_drag = RectangleGesture("select", cell, cell)
         self._refresh_image()
@@ -663,7 +782,8 @@ class PatternCanvas(QtWidgets.QWidget):
         elif gesture.mode == "rotate":
             point = self.grid_position(position)
             self._section_placement.angle = gesture.rotated_angle(
-                (point.x(), point.y()), snap=bool(modifiers & QtCore.Qt.ShiftModifier),
+                (point.x(), point.y()),
+                snap=bool(modifiers & QtCore.Qt.ShiftModifier),
             )
             self._refresh_image()
         self.update()
@@ -673,16 +793,23 @@ class PatternCanvas(QtWidgets.QWidget):
         gesture = self._rectangle_drag
         self._rectangle_drag = None
         if gesture.mode == "select":
-            self._edit.rectangle = gesture.rectangle.clipped(self.grid_width, self.grid_height)
+            self._edit.rectangle = gesture.rectangle.clipped(
+                self.grid_width, self.grid_height
+            )
         elif gesture.mode == "lines":
-            indices = [index for index, line in enumerate(self.active_layer_data.lines)
-                       if gesture.rectangle.contains_line(line)]
+            indices = [
+                index
+                for index, line in enumerate(self.active_layer_data.lines)
+                if gesture.rectangle.contains_line(line)
+            ]
             if not gesture.additive:
                 self._edit.selection.select_only(None)
             for index in indices:
                 self._edit.selection.add(index)
             self.line_selection_changed.emit()
-        elif gesture.mode == "move" or (gesture.mode == "rotate" and self._section_placement.source is not None):
+        elif gesture.mode == "move" or (
+            gesture.mode == "rotate" and self._section_placement.source is not None
+        ):
             self.apply_section()
         self.setCursor(QtCore.Qt.CrossCursor)
         self._refresh_image()
@@ -698,7 +825,10 @@ class PatternCanvas(QtWidgets.QWidget):
         self._line_gesture = None
         self._rectangle_drag = None
         self.setCursor(QtCore.Qt.CrossCursor)
-        if not keep_placement or (self._section_placement is not None and self._section_placement.source is not None):
+        if not keep_placement or (
+            self._section_placement is not None
+            and self._section_placement.source is not None
+        ):
             self._section_placement = None
         self._refresh_image()
         self.update()
@@ -720,7 +850,9 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def grid_position(self, position):
         offset = position - self.origin
-        return QtCore.QPointF(offset.x() / self.cell_width, offset.y() / self.cell_height)
+        return QtCore.QPointF(
+            offset.x() / self.cell_width, offset.y() / self.cell_height
+        )
 
     def cell_at(self, position):
         point = self.grid_position(position)
@@ -740,7 +872,8 @@ class PatternCanvas(QtWidgets.QWidget):
         # Large imported grids can initially fit at less than one screen pixel/cell.
         self.cell_size = min(128.0, max(0.05, self.cell_size * factor))
         self.origin = position - QtCore.QPointF(
-            anchor.x() * self.cell_width, anchor.y() * self.cell_height,
+            anchor.x() * self.cell_width,
+            anchor.y() * self.cell_height,
         )
         self._fit_view = False
         self.update()
@@ -756,7 +889,10 @@ class PatternCanvas(QtWidgets.QWidget):
         cell = self.cell_at(position)
         self._begin_edit()
         changed = self.state.paint_layer_segment(
-            self.active_layer, self._last_cell or cell, cell, self.drawing_value,
+            self.active_layer,
+            self._last_cell or cell,
+            cell,
+            self.drawing_value,
         )
         self._last_cell = cell
         if changed:
@@ -766,7 +902,9 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def fill_at(self, position):
         self._begin_edit()
-        if self.state.flood_fill_layer(self.active_layer, self.cell_at(position), self.drawing_value):
+        if self.state.flood_fill_layer(
+            self.active_layer, self.cell_at(position), self.drawing_value
+        ):
             self._changed()
         self._finish_edit()
 
@@ -794,9 +932,14 @@ class PatternCanvas(QtWidgets.QWidget):
                 return index
             start, end = self._cell_center(line.start), self._cell_center(line.end)
             # Hit tolerance stays in screen pixels even when the grid is zoomed.
-            if point_segment_distance(
-                (position.x(), position.y()), (start.x(), start.y()), (end.x(), end.y()),
-            ) <= LINE_HIT_TOLERANCE:
+            if (
+                point_segment_distance(
+                    (position.x(), position.y()),
+                    (start.x(), start.y()),
+                    (end.x(), end.y()),
+                )
+                <= LINE_HIT_TOLERANCE
+            ):
                 return index
         return None
 
@@ -816,9 +959,18 @@ class PatternCanvas(QtWidgets.QWidget):
         if not force_new:
             # Only a single selection gets handles. Ctrl always picks whole lines,
             # including at endpoints, so adding a line doesn't accidentally resize it.
-            if selected is not None and len(self._line_selection.indices) == 1 and not additive:
+            if (
+                selected is not None
+                and len(self._line_selection.indices) == 1
+                and not additive
+            ):
                 for endpoint in ("start", "end"):
-                    if self._point_distance(position, self._cell_center(getattr(selected, endpoint))) <= LINE_HIT_TOLERANCE:
+                    if (
+                        self._point_distance(
+                            position, self._cell_center(getattr(selected, endpoint))
+                        )
+                        <= LINE_HIT_TOLERANCE
+                    ):
                         mode, index = endpoint, self._line_selection.primary
                         break
             if index is None:
@@ -836,7 +988,10 @@ class PatternCanvas(QtWidgets.QWidget):
             # whole selection available if this turns out to be a Ctrl-drag instead.
             self._line_gesture = LineGroupGesture(
                 cell,
-                {item: self._editable_lines[item] for item in self._line_selection.indices},
+                {
+                    item: self._editable_lines[item]
+                    for item in self._line_selection.indices
+                },
                 toggle_on_click=index if additive and already_selected else None,
             )
         elif index is not None:
@@ -848,9 +1003,13 @@ class PatternCanvas(QtWidgets.QWidget):
         else:
             self._line_selection.select_only(None)
             preview = LineGeometry(
-                cell, cell, self.drawing_value,
+                cell,
+                cell,
+                self.drawing_value,
                 width=1 if self.selected_tool == ToolType.GUIDE else self.stitch_width,
-                height=1 if self.selected_tool == ToolType.GUIDE else self.stitch_height,
+                height=(
+                    1 if self.selected_tool == ToolType.GUIDE else self.stitch_height
+                ),
             )
             self._line_gesture = LineGesture("draw", cell, preview)
         # Gestures own copies. Cancelling a drag leaves the document untouched.
@@ -880,17 +1039,26 @@ class PatternCanvas(QtWidgets.QWidget):
             else:
                 for index, preview in gesture.previews.items():
                     if self.state.update_line(
-                        self.active_layer, index, guides=guides, start=preview.start, end=preview.end,
+                        self.active_layer,
+                        index,
+                        guides=guides,
+                        start=preview.start,
+                        end=preview.end,
                     ):
                         changed = True
         elif gesture.index is None:
-            index = self.state.add_line(self.active_layer, gesture.preview, guides=guides)
+            index = self.state.add_line(
+                self.active_layer, gesture.preview, guides=guides
+            )
             self._line_selection.select_only(index)
             changed = True
         else:
             changed = self.state.update_line(
-                self.active_layer, gesture.index,
-                guides=guides, start=gesture.preview.start, end=gesture.preview.end,
+                self.active_layer,
+                gesture.index,
+                guides=guides,
+                start=gesture.preview.start,
+                end=gesture.preview.end,
             )
         self.cancel_gesture()
         if changed:
@@ -908,7 +1076,10 @@ class PatternCanvas(QtWidgets.QWidget):
             self.setFocus(QtCore.Qt.MouseFocusReason)
             self.cancel_gesture(keep_placement=self.selected_tool == ToolType.SELECT)
             if self.selected_tool == ToolType.SELECT:
-                self._begin_rectangle(position, force_new=bool(event.modifiers() & QtCore.Qt.ShiftModifier))
+                self._begin_rectangle(
+                    position,
+                    force_new=bool(event.modifiers() & QtCore.Qt.ShiftModifier),
+                )
             elif self.selected_tool in (ToolType.LINE, ToolType.GUIDE):
                 self._begin_line(
                     position,
@@ -920,12 +1091,18 @@ class PatternCanvas(QtWidgets.QWidget):
             else:
                 self._painting = True
                 self.paint_to(position)
-        elif event.button() == QtCore.Qt.RightButton and self.selected_tool == ToolType.LINE:
+        elif (
+            event.button() == QtCore.Qt.RightButton
+            and self.selected_tool == ToolType.LINE
+        ):
             self.setFocus(QtCore.Qt.MouseFocusReason)
             self.cancel_gesture()
             cell = self.cell_at(position)
             self._rectangle_drag = RectangleGesture(
-                "lines", cell, cell, additive=bool(event.modifiers() & QtCore.Qt.ControlModifier),
+                "lines",
+                cell,
+                cell,
+                additive=bool(event.modifiers() & QtCore.Qt.ControlModifier),
             )
             self.update()
         else:
@@ -939,7 +1116,9 @@ class PatternCanvas(QtWidgets.QWidget):
         if self._pan_position is not None:
             self.pan_by(position - self._pan_position)
             self._pan_position = position
-        elif self._rectangle_drag is not None and event.buttons() & (QtCore.Qt.LeftButton | QtCore.Qt.RightButton):
+        elif self._rectangle_drag is not None and event.buttons() & (
+            QtCore.Qt.LeftButton | QtCore.Qt.RightButton
+        ):
             self._update_rectangle(position, event.modifiers())
         elif event.buttons() & QtCore.Qt.LeftButton:
             if self._line_gesture is not None:
@@ -948,8 +1127,13 @@ class PatternCanvas(QtWidgets.QWidget):
                 self.paint_to(position)
         elif self.selected_tool == ToolType.SELECT:
             handle = self._rotation_handle()
-            hovering = handle is not None and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3
-            self.setCursor(QtCore.Qt.OpenHandCursor if hovering else QtCore.Qt.CrossCursor)
+            hovering = (
+                handle is not None
+                and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3
+            )
+            self.setCursor(
+                QtCore.Qt.OpenHandCursor if hovering else QtCore.Qt.CrossCursor
+            )
         self.update_mouse_position(position)
         event.accept()
 
@@ -968,7 +1152,9 @@ class PatternCanvas(QtWidgets.QWidget):
             self._painting = False
             self._last_cell = None
             self._finish_edit()
-        elif event.button() == QtCore.Qt.RightButton and self._rectangle_drag is not None:
+        elif (
+            event.button() == QtCore.Qt.RightButton and self._rectangle_drag is not None
+        ):
             self._finish_rectangle(event_position(event), event.modifiers())
         event.accept()
 
@@ -1042,25 +1228,44 @@ class PatternCanvas(QtWidgets.QWidget):
         painter.fillRect(self.rect(), QtGui.QColor("#d9dde1"))
         painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, False)
         rect = QtCore.QRectF(
-            self.origin.x(), self.origin.y(),
-            self.grid_width * self.cell_width, self.grid_height * self.cell_height,
+            self.origin.x(),
+            self.origin.y(),
+            self.grid_width * self.cell_width,
+            self.grid_height * self.cell_height,
         )
-        painter.drawImage(rect, self._line_mode_image if self.selected_tool == ToolType.LINE else self._image)
+        painter.drawImage(
+            rect,
+            (
+                self._line_mode_image
+                if self.selected_tool == ToolType.LINE
+                else self._image
+            ),
+        )
         painter.setPen(QtGui.QPen(QtGui.QColor("#6d747b"), 1))
         painter.drawRect(rect)
         if min(self.cell_width, self.cell_height) >= 8:
             painter.setPen(QtGui.QPen(QtGui.QColor(100, 110, 120, 90), 1))
             # Only draw grid lines that intersect the viewport.
             left = max(0, math.ceil(-self.origin.x() / self.cell_width))
-            right = min(self.grid_width, math.floor((self.width() - self.origin.x()) / self.cell_width))
+            right = min(
+                self.grid_width,
+                math.floor((self.width() - self.origin.x()) / self.cell_width),
+            )
             top = max(0, math.ceil(-self.origin.y() / self.cell_height))
-            bottom = min(self.grid_height, math.floor((self.height() - self.origin.y()) / self.cell_height))
+            bottom = min(
+                self.grid_height,
+                math.floor((self.height() - self.origin.y()) / self.cell_height),
+            )
             for col in range(left, right + 1):
                 x = self.origin.x() + col * self.cell_width
-                painter.drawLine(QtCore.QPointF(x, rect.top()), QtCore.QPointF(x, rect.bottom()))
+                painter.drawLine(
+                    QtCore.QPointF(x, rect.top()), QtCore.QPointF(x, rect.bottom())
+                )
             for row in range(top, bottom + 1):
                 y = self.origin.y() + row * self.cell_height
-                painter.drawLine(QtCore.QPointF(rect.left(), y), QtCore.QPointF(rect.right(), y))
+                painter.drawLine(
+                    QtCore.QPointF(rect.left(), y), QtCore.QPointF(rect.right(), y)
+                )
         painter.save()
         painter.setClipRect(rect.adjusted(-2, -2, 2, 2))
         transform = QtGui.QTransform()
@@ -1085,12 +1290,20 @@ class PatternCanvas(QtWidgets.QWidget):
             corners = self._section_placement.rotation.corners
         elif self.section_rectangle is not None:
             rect = self.section_rectangle
-            corners = ((rect.left, rect.top), (rect.right, rect.top),
-                       (rect.right, rect.bottom), (rect.left, rect.bottom))
+            corners = (
+                (rect.left, rect.top),
+                (rect.right, rect.top),
+                (rect.right, rect.bottom),
+                (rect.left, rect.bottom),
+            )
         else:
             return None
-        return QtGui.QPolygonF([self.origin + QtCore.QPointF(x * self.cell_width, y * self.cell_height)
-                               for x, y in corners])
+        return QtGui.QPolygonF(
+            [
+                self.origin + QtCore.QPointF(x * self.cell_width, y * self.cell_height)
+                for x, y in corners
+            ]
+        )
 
     def _rotation_handle(self):
         polygon = self._section_outline()
@@ -1106,7 +1319,10 @@ class PatternCanvas(QtWidgets.QWidget):
         rectangle = None
         polygon = None
         show_handle = False
-        if self._rectangle_drag is not None and self._rectangle_drag.mode in ("select", "lines"):
+        if self._rectangle_drag is not None and self._rectangle_drag.mode in (
+            "select",
+            "lines",
+        ):
             rectangle = self._rectangle_drag.rectangle
             if self._rectangle_drag.mode == "select":
                 rectangle = rectangle.clipped(self.grid_width, self.grid_height)
@@ -1116,11 +1332,14 @@ class PatternCanvas(QtWidgets.QWidget):
         if rectangle is None and polygon is None:
             return
         if polygon is None:
-            polygon = QtGui.QPolygonF(QtCore.QRectF(
-                self.origin.x() + rectangle.left * self.cell_width,
-                self.origin.y() + rectangle.top * self.cell_height,
-                rectangle.width * self.cell_width, rectangle.height * self.cell_height,
-            ))
+            polygon = QtGui.QPolygonF(
+                QtCore.QRectF(
+                    self.origin.x() + rectangle.left * self.cell_width,
+                    self.origin.y() + rectangle.top * self.cell_height,
+                    rectangle.width * self.cell_width,
+                    rectangle.height * self.cell_height,
+                )
+            )
         painter.save()
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.setPen(QtGui.QPen(QtGui.QColor("white"), 3))
@@ -1137,7 +1356,11 @@ class PatternCanvas(QtWidgets.QWidget):
         painter.restore()
 
     def _draw_line_overlays(self, painter, rect, *, guides=False):
-        lines = self._preview_layer.lines if not guides and self._preview_layer is not None else self._display_lines(guides=guides)
+        lines = (
+            self._preview_layer.lines
+            if not guides and self._preview_layer is not None
+            else self._display_lines(guides=guides)
+        )
         editing = self.selected_tool == (ToolType.GUIDE if guides else ToolType.LINE)
         selected = set(self._line_selection.indices) if editing else set()
         if editing and isinstance(self._line_gesture, LineGesture):
@@ -1160,13 +1383,19 @@ class PatternCanvas(QtWidgets.QWidget):
             elif self.active_layer == "shape":
                 color = QtGui.QColor("black" if line.value else "white")
             else:
-                color = QtGui.QColor(*line.value) if line.value[3] else QtGui.QColor("#555555")
+                color = (
+                    QtGui.QColor(*line.value)
+                    if line.value[3]
+                    else QtGui.QColor("#555555")
+                )
             color.setAlpha(110 if guides and not is_selected else 255)
             start, end = self._cell_center(line.start), self._cell_center(line.end)
             width = LINE_SELECTED_OVERLAY_WIDTH if is_selected else LINE_OVERLAY_WIDTH
             if guides:
                 width += 2
-            brightness = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+            brightness = (
+                0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+            )
             halo = QtGui.QColor("white" if brightness < 128 else "black")
             halo.setAlpha(color.alpha())
             painter.setPen(QtGui.QPen(halo, width + LINE_OVERLAY_HALO_WIDTH))

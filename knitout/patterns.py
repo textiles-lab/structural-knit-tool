@@ -40,7 +40,17 @@ class KnitoutPattern:
             return "-"
         return direction
 
-    def knit_row(self, machine, direction, bed, min_needle, max_needle, gage, bed_function, carrier):
+    def knit_row(
+        self,
+        machine,
+        direction,
+        bed,
+        min_needle,
+        max_needle,
+        gage,
+        bed_function,
+        carrier,
+    ):
         if direction == "-":
             needle = max_needle
             while needle >= min_needle:
@@ -71,10 +81,30 @@ class KnitoutPattern:
         direction = config["direction"]
 
         if cast_on_type == "TUBULAR":
-            self.tuck_row(machine, direction, bed, min_needle, max_needle, gage, carrier)
-            self.tuck_row(machine, self.change_direction(direction), self.change_bed(bed), min_needle, max_needle, gage, carrier)
-            self.tuck_row(machine, direction, bed, min_needle, max_needle - 1, gage, carrier)
-            self.tuck_row(machine, self.change_direction(direction), self.change_bed(bed), min_needle + 1, max_needle, gage, carrier)
+            self.tuck_row(
+                machine, direction, bed, min_needle, max_needle, gage, carrier
+            )
+            self.tuck_row(
+                machine,
+                self.change_direction(direction),
+                self.change_bed(bed),
+                min_needle,
+                max_needle,
+                gage,
+                carrier,
+            )
+            self.tuck_row(
+                machine, direction, bed, min_needle, max_needle - 1, gage, carrier
+            )
+            self.tuck_row(
+                machine,
+                self.change_direction(direction),
+                self.change_bed(bed),
+                min_needle + 1,
+                max_needle,
+                gage,
+                carrier,
+            )
         else:
             if direction == "-":
                 first_pass = list(range(max_needle, min_needle - 1, -2))
@@ -85,7 +115,9 @@ class KnitoutPattern:
             for needle in first_pass:
                 machine.tuck(direction, f"{bed}{needle}", carrier)
             for needle in second_pass:
-                machine.tuck(self.change_direction(direction), f"{bed}{needle}", carrier)
+                machine.tuck(
+                    self.change_direction(direction), f"{bed}{needle}", carrier
+                )
 
         machine.track_row_state()
 
@@ -103,28 +135,30 @@ class KnitoutPattern:
     def bind_off(self, machine, direction, bed, min_needle, max_needle, gage, carrier):
         machine.comment("bind off start")
         tuck_every = 4
-        tuck_counter = 0 #when this counts down to zero, do a tuck
+        tuck_counter = 0  # when this counts down to zero, do a tuck
         tucks_to_drop = []
         if direction == "-":
             needle = max_needle
             while needle >= min_needle:
                 if needle == min_needle:
-                    self.make_attached_tag_and_bind_off(machine, direction, bed, needle, carrier)
+                    self.make_attached_tag_and_bind_off(
+                        machine, direction, bed, needle, carrier
+                    )
                     break
-                #stack the current loop with the loop to its right:
+                # stack the current loop with the loop to its right:
                 machine.xfer(f"{bed}{needle}", f"{self.change_bed(bed)}{needle}")
                 bed = self.change_bed(bed)
                 machine.rack(-1)
                 machine.xfer(f"{bed}{needle}", f"{self.change_bed(bed)}{needle - 1}")
-                #if the tuck counter demands it, put a tuck on the empty needle the loop was just on (to support the piece):
+                # if the tuck counter demands it, put a tuck on the empty needle the loop was just on (to support the piece):
                 if tuck_counter == 0:
                     machine.tuck(direction, f"{self.change_bed(bed)}{needle}", carrier)
                     tucks_to_drop.append(f"{self.change_bed(bed)}{needle}")
                     tuck_counter = tuck_every
                 tuck_counter -= 1
-                #knit through:
+                # knit through:
                 machine.knit(direction, f"{self.change_bed(bed)}{needle - 1}", carrier)
-                #get the carrier out of the way of the xfers for the next needle:
+                # get the carrier out of the way of the xfers for the next needle:
                 machine.miss(direction, f"{self.change_bed(bed)}{needle - 2}", carrier)
                 bed = self.change_bed(bed)
                 machine.rack(0)
@@ -133,28 +167,30 @@ class KnitoutPattern:
             needle = min_needle
             while needle <= max_needle:
                 if needle == max_needle:
-                    self.make_attached_tag_and_bind_off(machine, direction, bed, needle, carrier)
+                    self.make_attached_tag_and_bind_off(
+                        machine, direction, bed, needle, carrier
+                    )
                     break
-                #stack the current loop with the loop to its right:
+                # stack the current loop with the loop to its right:
                 machine.xfer(f"{bed}{needle}", f"{self.change_bed(bed)}{needle}")
                 bed = self.change_bed(bed)
                 machine.rack(1)
                 machine.xfer(f"{bed}{needle}", f"{self.change_bed(bed)}{needle + 1}")
-                #if the tuck counter demands it, put a tuck on the empty needle the loop was just on (to support the piece):
+                # if the tuck counter demands it, put a tuck on the empty needle the loop was just on (to support the piece):
                 if tuck_counter == 0:
                     machine.tuck(direction, f"{self.change_bed(bed)}{needle}", carrier)
                     tucks_to_drop.append(f"{self.change_bed(bed)}{needle}")
                     tuck_counter = tuck_every
                 tuck_counter -= 1
-                #knit through:
+                # knit through:
                 machine.knit(direction, f"{self.change_bed(bed)}{needle + 1}", carrier)
-                #get the carrier out of the way of the xfers for the next needle:
+                # get the carrier out of the way of the xfers for the next needle:
                 machine.miss(direction, f"{self.change_bed(bed)}{needle + 2}", carrier)
                 bed = self.change_bed(bed)
                 machine.rack(0)
                 needle = gage(direction, needle)
-        #NOT dropping, since outhook needs to happen before that (and outhook is done by caller)
-        #if len(tucks_to_drop) > 0:
+        # NOT dropping, since outhook needs to happen before that (and outhook is done by caller)
+        # if len(tucks_to_drop) > 0:
         #    machine.comment("drop held tucks")
         #    for n in tucks_to_drop:
         #        machine.drop(n)
@@ -171,16 +207,20 @@ class KnitoutPattern:
 
         machine.comment("tag start")
         machine.comment("tag grow from final loop")
-        patch_direction = self.grow_attached_tag(machine, direction, bed, needle, tag_size, carrier)
+        patch_direction = self.grow_attached_tag(
+            machine, direction, bed, needle, tag_size, carrier
+        )
 
         machine.comment(f"tag {tag_size}x{tag_size} knit patch")
         for _row in range(tag_size):
-            self.knit_attached_tag_row(machine, patch_direction, bed, tag_min, tag_max, carrier)
+            self.knit_attached_tag_row(
+                machine, patch_direction, bed, tag_min, tag_max, carrier
+            )
             patch_direction = self.change_direction(patch_direction)
 
-        #NOT dropping, since outhook needs to happen before that (and outhook is done by caller)
-        #machine.comment("drop tag")
-        #self.drop_tag_range(machine, bed, tag_min, tag_max)
+        # NOT dropping, since outhook needs to happen before that (and outhook is done by caller)
+        # machine.comment("drop tag")
+        # self.drop_tag_range(machine, bed, tag_min, tag_max)
         machine.comment("tag end")
 
     def grow_attached_tag(self, machine, direction, bed, needle, tag_size, carrier):
@@ -196,7 +236,7 @@ class KnitoutPattern:
                     for active_needle in range(active_min, active_max + 1):
                         machine.knit("+", f"{bed}{active_needle}", carrier)
                     active_max += 1
-                    #skip tuck if have reached max size (avoid tuck/turn/knit problem):
+                    # skip tuck if have reached max size (avoid tuck/turn/knit problem):
                     if active_max - active_min + 1 < tag_size:
                         machine.tuck("+", f"{bed}{active_max}", carrier)
                 else:
@@ -209,7 +249,7 @@ class KnitoutPattern:
                     for active_needle in range(active_max, active_min - 1, -1):
                         machine.knit("-", f"{bed}{active_needle}", carrier)
                     active_min -= 1
-                    #skip tuck if have reached max size (avoid tuck/turn/knit problem):
+                    # skip tuck if have reached max size (avoid tuck/turn/knit problem):
                     if active_max - active_min + 1 < tag_size:
                         machine.tuck("-", f"{bed}{active_min}", carrier)
                 else:
@@ -221,7 +261,9 @@ class KnitoutPattern:
 
         return grow_direction
 
-    def knit_attached_tag_row(self, machine, direction, bed, min_needle, max_needle, carrier):
+    def knit_attached_tag_row(
+        self, machine, direction, bed, min_needle, max_needle, carrier
+    ):
         if direction == "-":
             for needle in range(max_needle, min_needle - 1, -1):
                 machine.knit("-", f"{bed}{needle}", carrier)

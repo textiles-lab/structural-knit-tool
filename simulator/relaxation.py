@@ -3,7 +3,6 @@ from typing import Optional
 
 from .model import force_residuals
 
-
 RELAXATION_CRITERION_NAME = "quasistatic_force_residual"
 EPSILON = 1e-12
 
@@ -65,9 +64,8 @@ class QuasiStaticRelaxationCriterion:
             initial_rms_force_residual is not None
             and abs(float(initial_rms_force_residual)) >= EPSILON
         ):
-            relative_threshold = (
-                self.relative_rms_force_tolerance
-                * float(initial_rms_force_residual)
+            relative_threshold = self.relative_rms_force_tolerance * float(
+                initial_rms_force_residual
             )
 
         if relative_threshold is None:
@@ -83,9 +81,7 @@ class QuasiStaticRelaxationCriterion:
             rms_force_residual,
             initial_rms_force_residual,
         )
-        rms_force_threshold = self.rms_force_threshold(
-            initial_rms_force_residual
-        )
+        rms_force_threshold = self.rms_force_threshold(initial_rms_force_residual)
         absolute_force_converged = (
             rms_force_residual < self.absolute_rms_force_tolerance
         )
@@ -109,12 +105,8 @@ class QuasiStaticRelaxationCriterion:
             "force_residual_threshold_policy": (
                 "rms_force < max(abs_tol, rel_tol * initial_rms_force)"
             ),
-            "absolute_force_residual_threshold": (
-                self.absolute_rms_force_tolerance
-            ),
-            "relative_force_residual_threshold": (
-                self.relative_rms_force_tolerance
-            ),
+            "absolute_force_residual_threshold": (self.absolute_rms_force_tolerance),
+            "relative_force_residual_threshold": (self.relative_rms_force_tolerance),
             "relaxation_consecutive_steps": self.consecutive_steps,
         }
 

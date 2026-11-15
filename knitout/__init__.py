@@ -15,7 +15,6 @@ from .knitout import (
     validate_pixel_data,
 )
 
-
 __all__ = [
     "KnitoutGenerator",
     "KnitoutGeneratorTesting",

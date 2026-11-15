@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 
-
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "simulator" / "data" / "config.json"
 
 
@@ -28,7 +27,13 @@ def create_snapshot(pixels, shape_mask=None, colors=None, *, config=None):
     bend = copy_bend_parameters(config["physics"])
     mesh = build_mesh(snapshot, shape_mask=shape, bend_parameters=bend)
     simulation = FEMSimulation(
-        mesh.nodes, mesh.faces, snapshot, mesh.physics,
-        mesh_props=mesh.props, shape_mask=shape, bend_parameters=bend, config=config,
+        mesh.nodes,
+        mesh.faces,
+        snapshot,
+        mesh.physics,
+        mesh_props=mesh.props,
+        shape_mask=shape,
+        bend_parameters=bend,
+        config=config,
     )
     return Visualizer(simulation, colorwork)

@@ -14,20 +14,25 @@ class BendParameters:
     knit_bend_stiff: float
     interlock_bend_stiff: float
 
+
 # for non-destructive copying of the parameter:
 def copy_bend_parameters(bend_parameters=None):
     if bend_parameters is None:
         with open("data/config.json", encoding="utf-8") as file:
             bend_parameters = json.load(file)["physics"]
     if isinstance(bend_parameters, dict):
-        return BendParameters(**{
-            field.name: float(bend_parameters[field.name])
-            for field in fields(BendParameters)
-        })
+        return BendParameters(
+            **{
+                field.name: float(bend_parameters[field.name])
+                for field in fields(BendParameters)
+            }
+        )
     return replace(bend_parameters)
 
 
-def bend_target_for_stitch(stitch_type, stitch_width, stitch_height, bend_parameters=None):
+def bend_target_for_stitch(
+    stitch_type, stitch_width, stitch_height, bend_parameters=None
+):
     bend_parameters = copy_bend_parameters(bend_parameters)
     knit_bend_h = bend_parameters.knit_bend_h
     knit_bend_v = -knit_bend_h
@@ -81,13 +86,15 @@ def build_cross_kernel_data(
             if not _has_full_cross(active_mask, row, col):
                 continue
 
-            cross_kernels.append([
-                int(cell_grid[row, col]),
-                int(cell_grid[row, col - 1]),
-                int(cell_grid[row, col + 1]),
-                int(cell_grid[row - 1, col]),
-                int(cell_grid[row + 1, col]),
-            ])
+            cross_kernels.append(
+                [
+                    int(cell_grid[row, col]),
+                    int(cell_grid[row, col - 1]),
+                    int(cell_grid[row, col + 1]),
+                    int(cell_grid[row - 1, col]),
+                    int(cell_grid[row + 1, col]),
+                ]
+            )
 
             rest_lengths = get_kernel_rest_lengths(pattern_grid, row, col)
             if rest_lengths is None:
@@ -109,7 +116,9 @@ def _pack_physics_data(elements, cross_kernels, kernel_rest_lengths, bend_target
     return PhysicsData(
         elements=jnp.asarray(elements, dtype=jnp.int32).reshape(-1, 4),
         cross_kernels=jnp.asarray(cross_kernels, dtype=jnp.int32).reshape(-1, 5),
-        kernel_rest_lengths=jnp.asarray(kernel_rest_lengths, dtype=jnp.float32).reshape(-1, 2),
+        kernel_rest_lengths=jnp.asarray(kernel_rest_lengths, dtype=jnp.float32).reshape(
+            -1, 2
+        ),
         bend_targets=jnp.asarray(bend_targets, dtype=jnp.float32).reshape(-1, 3),
     )
 

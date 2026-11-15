@@ -82,7 +82,9 @@ class KnittingStateTracker:
             return True
         return False
 
-    def drop_all(self,thorough=False,min_needle=float('inf'),max_needle=-float('inf')):
+    def drop_all(
+        self, thorough=False, min_needle=float("inf"), max_needle=-float("inf")
+    ):
         for bed, needles in self.beds.items():
             for needle_num in needles:
                 min_needle = min(min_needle, needle_num)
@@ -91,22 +93,21 @@ class KnittingStateTracker:
         for needle in list(self.get_active_stitches()):
             self.drop(needle)
 
-        #run a few more passes of drops, just in case:
+        # run a few more passes of drops, just in case:
         if thorough and min_needle <= max_needle:
-            for n in range(min_needle, max_needle+1, 1):
+            for n in range(min_needle, max_needle + 1, 1):
                 self.drop(f"f{n}")
-            for n in range(min_needle, max_needle+1, 1):
+            for n in range(min_needle, max_needle + 1, 1):
                 self.drop(f"b{n}")
             self.rack(0.25)
-            for n in range(min_needle, max_needle+1, 1):
+            for n in range(min_needle, max_needle + 1, 1):
                 self.drop(f"f{n}")
                 self.drop(f"b{n}")
             self.rack(0)
-            for n in range(min_needle, max_needle+1, 1):
+            for n in range(min_needle, max_needle + 1, 1):
                 self.drop(f"f{n}")
-            for n in range(min_needle, max_needle+1, 1):
+            for n in range(min_needle, max_needle + 1, 1):
                 self.drop(f"b{n}")
-
 
     def track_row_state(self):
         self.writer.config["active_loops_by_row"].append(self.get_active_stitches())
@@ -121,7 +122,7 @@ class KnittingStateTracker:
 
     def miss(self, direction, needle, carrier):
         self.writer.miss(direction, needle, carrier)
-        #doesn't make a loop, so don't do any _update_needle
+        # doesn't make a loop, so don't do any _update_needle
 
     def drop(self, needle):
         self.writer.drop(needle)

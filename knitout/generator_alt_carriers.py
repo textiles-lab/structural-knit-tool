@@ -1,7 +1,6 @@
 from .generator import DEFAULT_SHAPE_MARGIN, KnitoutGenerator
 from .patterns import get_tag_size, validate_pixel_data
 
-
 TESTING_CARRIER_PASS_INTERVAL = 2
 TESTING_ALTERNATE_CARRIERS = ("7", "8")
 TESTING_SETUP_ROWS_PER_CARRIER = 2
@@ -78,7 +77,9 @@ class KnitoutGeneratorTesting(KnitoutGenerator):
         return carrier
 
     def _carrier_for_pattern_pass(self, pass_index):
-        carrier_index = (pass_index // self.carrier_pass_interval) % len(self.testing_carriers)
+        carrier_index = (pass_index // self.carrier_pass_interval) % len(
+            self.testing_carriers
+        )
         return self.testing_carriers[carrier_index]
 
     def _end_pass(self, carrier):
@@ -129,13 +130,7 @@ class KnitoutGeneratorTesting(KnitoutGenerator):
         return self.testing_carriers[1]
 
     def _knit_full_row_pass(
-        self,
-        direction,
-        min_needle,
-        max_needle,
-        every_needle,
-        same_bed,
-        carrier=None
+        self, direction, min_needle, max_needle, every_needle, same_bed, carrier=None
     ):
         if carrier is None:
             carrier = self.carrier
@@ -148,7 +143,7 @@ class KnitoutGeneratorTesting(KnitoutGenerator):
             max_needle,
             every_needle,
             same_bed,
-            carrier
+            carrier,
         )
         self._end_pass(carrier)
 
@@ -282,7 +277,7 @@ class KnitoutGeneratorTesting(KnitoutGenerator):
                 last_min_needle,
                 last_max_needle,
                 every_needle,
-                carrier
+                carrier,
             )
             self._end_pass(carrier)
         else:
@@ -291,11 +286,17 @@ class KnitoutGeneratorTesting(KnitoutGenerator):
         self.k.drop_all()
         return self.k.get_knitout_text()
 
-    def knit_pattern_row(self, pattern, row, width, config, active_cols, front_knit_cols):
+    def knit_pattern_row(
+        self, pattern, row, width, config, active_cols, front_knit_cols
+    ):
         interlock = self.single_bed_interlock or self.row_has_interlock(
             pattern, row, active_cols, front_knit_cols
         )
-        knit_row = self.knit_testing_interlock_row if interlock else self.knit_testing_plain_row
+        knit_row = (
+            self.knit_testing_interlock_row
+            if interlock
+            else self.knit_testing_plain_row
+        )
         knit_row(pattern, row, width, config, active_cols, front_knit_cols)
 
     def knit_testing_plain_row(
@@ -331,7 +332,6 @@ class KnitoutGeneratorTesting(KnitoutGenerator):
         self._end_pass(carrier)
         self.k.track_row_state()
         config["direction"] = self.p.change_direction(config["direction"])
-
 
     def knit_testing_interlock_row(
         self,

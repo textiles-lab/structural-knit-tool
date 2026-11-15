@@ -8,9 +8,9 @@
 #           bottom
 
 # The data in `neighborhoods.json`` gives measured full-width/full-height rest
-#lengths for a local kernel. This simulator approximates those kernel springs
+# lengths for a local kernel. This simulator approximates those kernel springs
 # w ith C-centered centroid rest lengths, so each horizontal target is
-#`width / 2` and each vertical target is ``height / 2``.
+# `width / 2` and each vertical target is ``height / 2``.
 
 import json
 from functools import lru_cache
@@ -18,7 +18,6 @@ from itertools import product
 from pathlib import Path
 
 import numpy as np
-
 
 _KERNEL_DATA_PATH = Path(__file__).resolve().parent / "data" / "neighborhoods.json"
 
@@ -154,12 +153,12 @@ def get_reference_centroid_lengths():
     # The flat mesh is initialized in the same units as the measured jersey
     # kernel, so uniform jersey starts stress-free without target normalization.
     jersey_l, jersey_h = _load_stitch_kernels()[_JERSEY_KERNEL_KEY]
-    return jersey_l, jersey_h 
+    return jersey_l, jersey_h
     # From Jim's swatches:
-    int_w, int_h = 1.64,1.64 # Interlock
-    aj_w, aj_h = 1.58,1.386666667 # Alternate Jersey
-    j_w, j_h = 1.07,1.266666667 # Jersey
-    return int_w, int_h 
-    # return aj_w, aj_h 
+    int_w, int_h = 1.64, 1.64  # Interlock
+    aj_w, aj_h = 1.58, 1.386666667  # Alternate Jersey
+    j_w, j_h = 1.07, 1.266666667  # Jersey
+    return int_w, int_h
+    # return aj_w, aj_h
     # return j_w, j_h
     # return (int_w + aj_w + j_w)/3, (int_h + aj_h + j_h)/3

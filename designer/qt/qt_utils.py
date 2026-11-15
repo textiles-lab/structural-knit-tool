@@ -3,13 +3,18 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 
 def event_position(event):
-    return QtCore.QPointF(event.position() if hasattr(event, "position") else event.pos())
+    return QtCore.QPointF(
+        event.position() if hasattr(event, "position") else event.pos()
+    )
 
 
 def rgba_image(rgba):
     # The NumPy array may go away after this function; the image must not borrow it.
     return QtGui.QImage(
-        rgba.data, rgba.shape[1], rgba.shape[0], rgba.strides[0],
+        rgba.data,
+        rgba.shape[1],
+        rgba.shape[0],
+        rgba.strides[0],
         QtGui.QImage.Format_RGBA8888,
     ).copy()
 
@@ -20,6 +25,8 @@ def color_button(name, color):
     color_checked = QtGui.QColor(color)
     color_checked.setAlpha(250)
     button = QtWidgets.QPushButton()
+    button.setMinimumSize(24, 24)
+    button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
     button.setToolTip(name)
     button.setAccessibleName(name)
     button.setCheckable(True)

@@ -24,7 +24,6 @@ from .relaxation import (
     force_residual_stats,
 )
 
-
 # These are used to run a 'warm' simulation:
 _UNCHANGED = object()
 _WARMED_UP_SOLVER_SIGNATURES = set()
@@ -60,14 +59,18 @@ class FEMSimulation:
             with open("data/config.json", encoding="utf-8") as file:
                 config = json.load(file)
         self.config = config
-        self.solver_settings = solver_settings or SolverSettings(**self.config["solver"])
+        self.solver_settings = solver_settings or SolverSettings(
+            **self.config["solver"]
+        )
         apply_solver_settings(self.solver_settings)
 
         self.bend_parameters = copy_bend_parameters(
             bend_parameters if bend_parameters is not None else self.config["physics"]
         )
         self.source_pattern_array = np.asarray(pattern_array, dtype=np.uint8)
-        self.shape_mask = None if shape_mask is None else np.asarray(shape_mask, dtype=bool)
+        self.shape_mask = (
+            None if shape_mask is None else np.asarray(shape_mask, dtype=bool)
+        )
         if mesh_props is None:
             mesh_props = build_mesh(
                 self.source_pattern_array,
@@ -83,9 +86,9 @@ class FEMSimulation:
         self.pattern_array = self.mesh_props.pattern_grid
         self.step_fn = step
 
-        self.k_values = jnp.array([
-            self.config["physics"][key] for key in ("k_spring", "k_stretch", "k_bend")
-        ])
+        self.k_values = jnp.array(
+            [self.config["physics"][key] for key in ("k_spring", "k_stretch", "k_bend")]
+        )
         self.steps_per_frame = self.config["simulation"]["steps_per_frame"]
         self.is_relaxed = False
         self.relaxation_criterion = QuasiStaticRelaxationCriterion.from_settings(
@@ -101,9 +104,7 @@ class FEMSimulation:
         self.relative_force_residual_threshold = (
             self.relaxation_criterion.relative_rms_force_tolerance
         )
-        self.relaxation_consecutive_steps = (
-            self.relaxation_criterion.consecutive_steps
-        )
+        self.relaxation_consecutive_steps = self.relaxation_criterion.consecutive_steps
         self.initial_rms_force_residual = None
         self.final_max_force_residual = None
         self.final_rms_force_residual = None
@@ -159,7 +160,9 @@ class FEMSimulation:
         if pattern_array is not None:
             self.source_pattern_array = np.asarray(pattern_array, dtype=np.uint8)
         if shape_mask is not _UNCHANGED:
-            self.shape_mask = None if shape_mask is None else np.asarray(shape_mask, dtype=bool)
+            self.shape_mask = (
+                None if shape_mask is None else np.asarray(shape_mask, dtype=bool)
+            )
 
         result = build_mesh(
             self.source_pattern_array,
@@ -201,7 +204,8 @@ class FEMSimulation:
     def begin_drag_constraint(self, node_indices, target_positions):
         self.drag_constraint_indices = jnp.array(node_indices, dtype=jnp.int32)
         self.drag_constraint_positions = jnp.array(
-            target_positions, dtype=self.current_nodes.dtype)
+            target_positions, dtype=self.current_nodes.dtype
+        )
         self._apply_active_drag_constraint()
         self._mark_unrelaxed()
 
@@ -209,7 +213,8 @@ class FEMSimulation:
         if self.drag_constraint_indices is None:
             return
         self.drag_constraint_positions = jnp.array(
-            target_positions, dtype=self.current_nodes.dtype)
+            target_positions, dtype=self.current_nodes.dtype
+        )
         self._apply_active_drag_constraint()
         self._mark_unrelaxed()
 
@@ -346,7 +351,9 @@ class FEMSimulation:
                 "steps": 0,
                 "runtime_s": 0.0,
                 "final_rms_force_residual": float(self.final_rms_force_residual or 0.0),
-                "final_relative_rms_force_residual": float(self.final_relative_rms_force_residual or 0.0),
+                "final_relative_rms_force_residual": float(
+                    self.final_relative_rms_force_residual or 0.0
+                ),
             }
 
         max_steps = max_steps or self.solver_settings.max_relaxation_steps
@@ -361,6 +368,8 @@ class FEMSimulation:
             "steps": step_count,
             "runtime_s": runtime_s,
             "final_rms_force_residual": float(self.final_rms_force_residual or 0.0),
-            "final_relative_rms_force_residual": float(self.final_relative_rms_force_residual or 0.0),
+            "final_relative_rms_force_residual": float(
+                self.final_relative_rms_force_residual or 0.0
+            ),
             "relaxed": self.is_relaxed,
         }
