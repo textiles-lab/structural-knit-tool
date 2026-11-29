@@ -135,7 +135,7 @@ def load_design(path) -> DesignerStateTracker:
     return state
 
 
-def save_knitout(path, pixels, *, shape_mask=None, carrier_count=1):
+def save_knitout(path, pixels, *, shape_mask=None, carrier_count=1, skip_bind_off=False):
     from knitout.knitout import generate_knitout
 
     shape = None if shape_mask is None else np.array(shape_mask, dtype=bool, copy=True)
@@ -146,5 +146,6 @@ def save_knitout(path, pixels, *, shape_mask=None, carrier_count=1):
     text = generate_knitout(
         np.array(pixels, dtype=np.uint8, copy=True), flip_vertical=True,
         shape_mask=shape, testing_mode=carrier_count == 2,
+        skip_bind_off=skip_bind_off,
     )
     Path(path).write_text(text, encoding="utf-8")

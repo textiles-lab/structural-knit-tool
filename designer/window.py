@@ -19,6 +19,7 @@ from .components.tool.constants import TOOLS
 from .components.tool.tool_type import ToolType
 from .constants import MAX_DIMENSION
 from .qt.canvas import PatternCanvas
+from .qt.shortcuts import ShortcutsDialog
 from .qt.qt_utils import add_button, collapsible_section, color_button
 
 
@@ -38,6 +39,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self._file_menu()
         self._edit_menu()
         self._simulation_menu()
+        self._help_menu()
 
         # Side panel
         self.side_panel = QtWidgets.QWidget()
@@ -139,6 +141,11 @@ class DesignerWindow(QtWidgets.QMainWindow):
             action.setData(count)
             self.knitout_carriers.addAction(action)
             action.setChecked(count == 1)
+        self.skip_bindoff_action = file_menu.addAction("Skip bindoff")
+        self.skip_bindoff_action.setCheckable(True)
+        self.skip_bindoff_action.setToolTip(
+            "Drop active stitches instead of binding off when exporting Knitout."
+        )
         action = file_menu.addAction("Export Knitout…")
         action.setShortcut("Ctrl+Shift+E")
         action.triggered.connect(self.export_knitout)
@@ -163,6 +170,24 @@ class DesignerWindow(QtWidgets.QMainWindow):
         self.redo_action.setEnabled(False)
         self.redo_action.triggered.connect(self.canvas.redo)
 
+    def _help_menu(self):
+        self._shortcuts_dialog = None
+        self.help_button = QtWidgets.QToolButton()
+        self.help_button.setText("Help")
+        self.help_button.setAccessibleName("Help")
+        self.help_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        menu = QtWidgets.QMenu(self.help_button)
+        menu.addAction("Shortcuts", self.show_shortcuts)
+        self.help_button.setMenu(menu)
+        self.menuBar().setCornerWidget(self.help_button, QtCore.Qt.TopRightCorner)
+
+    def show_shortcuts(self):
+        if self._shortcuts_dialog is None:
+            self._shortcuts_dialog = ShortcutsDialog(self)
+        self._shortcuts_dialog.show()
+        self._shortcuts_dialog.raise_()
+        self._shortcuts_dialog.activateWindow()
+
     def _tool_selection(self, controls):
         controls = collapsible_section(controls, "Tool Selection", expanded=True)
         self.tool_group = QtWidgets.QButtonGroup(self)
@@ -178,7 +203,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
             button.setAccessibleName(name)
             button.setToolTip(
                 "Line: drag to draw or move. Shift-drag draws over existing lines.\n"
-                "Ctrl-click selects multiple lines; right-drag box-selects enclosed endpoints.\n"
+                "Ctrl-click selects multiple lines; Shift+right-drag box-selects enclosed endpoints.\n"
                 "Ctrl+C / Ctrl+V copy and paste within this layer. Delete / Backspace deletes."
                 if value == ToolType.LINE
                 else (
@@ -190,7 +215,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
                         "Select: drag a rectangle; drag inside it to move its pixels and enclosed lines.\n"
                         "Drag the knob above the selection to rotate; Shift snaps rotation to 15 degrees.\n"
                         "Ctrl+C copies, Ctrl+V previews a paste, Delete erases. Shift-drag starts a new selection.\n"
-                        "Drag a paste or stamp preview, then Apply / Enter to commit; Escape cancels."
+                        "Moves, rotations, pastes, and stamps stay previews. Apply / Enter commits; Escape cancels."
                         if value == ToolType.SELECT
                         else name
                     )
@@ -675,6 +700,7 @@ class DesignerWindow(QtWidgets.QMainWindow):
                     state.composite_pattern(),
                     shape_mask=state.composite_shape(),
                     carrier_count=self.knitout_carriers.checkedAction().data(),
+                    skip_bind_off=self.skip_bindoff_action.isChecked(),
                 )
                 self.statusBar().showMessage(f"Saved {path}")
             except ValueError as error:

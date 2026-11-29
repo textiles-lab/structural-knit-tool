@@ -57,16 +57,7 @@ active width; these borders override the pattern’s stitch choices.
 
 The generator also rejects unsafe transfers, missing split donors, and excessive
 loop stacking. Errors identify the row and edge when applicable; row indices are
-zero-based after any vertical flip. Split increases require machine/backend
-support for split stitches.
-
-## Designer integration
-
-**File → Export Knitout…** uses the committed Pattern and Shaping layers and flips
-both vertically. A fully included Shaping layer uses unshaped output.
-**File → Knitout carriers** selects single-carrier output or the two-carrier testing
-mode. Color is only for previews. Invalid shaping shows the generator’s message
-in a warning popup and leaves the destination file unchanged.
+zero-based after any vertical flip. 
 
 `generator.py` contains shared knitting and shaping logic;
 `generator_alt_carriers.py` adds carrier scheduling; `language.py` tracks held

@@ -19,6 +19,7 @@ source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 ```
 
+If you are running Jax on CUDA for GPU performance, make sure your Jax and Jaxlib installations are for the version of CUDA Installed in your computer.
 ## Run
 
 Start the designer with a blank 50 × 50 stitch grid:

@@ -94,6 +94,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self.setMinimumSize(360, 320)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setCursor(QtCore.Qt.CrossCursor)
+        self.setToolTip("Right-drag or middle-drag to pan; scroll to zoom.")
         self._refresh_image()
 
     # Canvas-facing accessors; the state owns the actual design data.
@@ -176,7 +177,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self.cancel_gesture()
         if self.can_undo:
             state, layer = self._history.undo(self.state, self.active_layer)
-            self.set_design(state, reset_history=False)
+            self.set_design(state, reset_history=False, fit_view=False)
             self.set_active_layer(layer)
             self.history_changed.emit()
 
@@ -184,7 +185,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self.cancel_gesture()
         if self.can_redo:
             state, layer = self._history.redo(self.state, self.active_layer)
-            self.set_design(state, reset_history=False)
+            self.set_design(state, reset_history=False, fit_view=False)
             self.set_active_layer(layer)
             self.history_changed.emit()
 
@@ -442,7 +443,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self.dimensions_changed.emit()
         self._changed()
 
-    def set_design(self, state, *, reset_history=True):
+    def set_design(self, state, *, reset_history=True, fit_view=True):
         self.cancel_gesture()
         for edit in self._layer_edits.values():
             edit.selection.select_only(None)
@@ -457,7 +458,10 @@ class PatternCanvas(QtWidgets.QWidget):
         self.setCursor(QtCore.Qt.CrossCursor)
         self.state = state
         self.state.set_stitch_size(self._edit.width, self._edit.height)
-        self.fit_canvas()
+        if fit_view:
+            self.fit_canvas()
+        else:
+            self.update_mouse_position(self._mouse_position)
         self.dimensions_changed.emit()
         self._changed()
         self.line_selection_changed.emit()
@@ -613,10 +617,7 @@ class PatternCanvas(QtWidgets.QWidget):
 
     @property
     def placing_section(self):
-        return (
-            self._section_placement is not None
-            and self._section_placement.source is None
-        )
+        return self._section_placement is not None
 
     @property
     def can_paste_section(self):
@@ -721,10 +722,14 @@ class PatternCanvas(QtWidgets.QWidget):
     def _begin_rectangle(self, position, force_new=False):
         cell = self.cell_at(position)
         handle = self._rotation_handle()
-        if (
+        rotating = (
             handle is not None
             and self._point_distance(position, handle[1]) <= LINE_HANDLE_RADIUS + 3
-        ):
+        )
+        if force_new and not rotating:
+            self._section_placement = None
+            self._rectangle_drag = RectangleGesture("select", cell, cell)
+        elif rotating:
             if self._section_placement is None:
                 rectangle = self.section_rectangle
                 self._section_placement = SectionPlacement(
@@ -807,10 +812,7 @@ class PatternCanvas(QtWidgets.QWidget):
             for index in indices:
                 self._edit.selection.add(index)
             self.line_selection_changed.emit()
-        elif gesture.mode == "move" or (
-            gesture.mode == "rotate" and self._section_placement.source is not None
-        ):
-            self.apply_section()
+        # Moves and rotations stay in the preview until Apply / Enter.
         self.setCursor(QtCore.Qt.CrossCursor)
         self._refresh_image()
         self.update()
@@ -825,10 +827,7 @@ class PatternCanvas(QtWidgets.QWidget):
         self._line_gesture = None
         self._rectangle_drag = None
         self.setCursor(QtCore.Qt.CrossCursor)
-        if not keep_placement or (
-            self._section_placement is not None
-            and self._section_placement.source is not None
-        ):
+        if not keep_placement:
             self._section_placement = None
         self._refresh_image()
         self.update()
@@ -1068,7 +1067,13 @@ class PatternCanvas(QtWidgets.QWidget):
     def mousePressEvent(self, event):
         position = event_position(event)
         self.update_mouse_position(position)
-        if event.button() == QtCore.Qt.MiddleButton:
+        if event.button() == QtCore.Qt.MiddleButton or (
+            event.button() == QtCore.Qt.RightButton
+            and not (
+                self.selected_tool == ToolType.LINE
+                and event.modifiers() & QtCore.Qt.ShiftModifier
+            )
+        ):
             self.cancel_gesture(keep_placement=True)
             self._pan_position = position
             self.setCursor(QtCore.Qt.ClosedHandCursor)
@@ -1139,7 +1144,10 @@ class PatternCanvas(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, event):
         self.update_mouse_position(event_position(event))
-        if event.button() == QtCore.Qt.MiddleButton:
+        if (
+            event.button() in (QtCore.Qt.MiddleButton, QtCore.Qt.RightButton)
+            and self._pan_position is not None
+        ):
             self._pan_position = None
             self.setCursor(QtCore.Qt.CrossCursor)
         elif event.button() == QtCore.Qt.LeftButton:
